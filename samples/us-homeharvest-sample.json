@@ -1,0 +1,20 @@
+[
+  {
+    "_comment": "SAMPLE DATA in HomeHarvest's column format",
+    "property_url": "https://www.realtor.com/realestateandhomes-detail/M920001", "property_id": "920001", "listing_id": "L920001",
+    "mls": "ACTRIS", "mls_id": "TEST920001", "status": "SOLD", "text": "SAMPLE DATA. Renovated bungalow near the greenbelt.",
+    "style": "SINGLE_FAMILY", "full_street_line": "12 Sample Bend", "street": "12 Sample Bend", "unit": null,
+    "city": "Austin", "state": "TX", "zip_code": "78704", "beds": 3, "full_baths": 2, "half_baths": 1, "sqft": 1690,
+    "year_built": 2003, "days_on_mls": 18, "list_price": 540000, "list_date": "2026-07-01", "sold_price": 529000,
+    "last_sold_date": "2026-08-02", "lot_sqft": 6970, "price_per_sqft": 313, "latitude": 30.2455, "longitude": -97.7705,
+    "hoa_fee": null, "primary_photo": null, "alt_photos": "", "agent_name": "Sample Agent", "office_name": "Sample Realty"
+  },
+  {
+    "_comment": "SAMPLE DATA - active listing, HomeHarvest format",
+    "property_url": "https://www.realtor.com/realestateandhomes-detail/M920002", "property_id": "920002",
+    "mls": "ACTRIS", "mls_id": "TEST920002", "status": "FOR_SALE", "style": "CONDOS", "street": "500 Demo Blvd", "unit": "Unit 4",
+    "city": "Austin", "state": "TX", "zip_code": 78704, "beds": 2, "full_baths": 2, "half_baths": null, "sqft": 1100,
+    "days_on_mls": 9, "list_price": 389000, "sold_price": null, "last_sold_date": null, "latitude": 30.2490, "longitude": -97.7660,
+    "hoa_fee": 310, "primary_photo": null, "alt_photos": null
+  }
+]

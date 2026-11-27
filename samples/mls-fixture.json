@@ -1,0 +1,42 @@
+[
+  {
+    "propertyKey": "property_address|CA|ON|hamilton|main st w|123|",
+    "listingKey": "TEST:X1234567",
+    "mlsNumber": "X1234567",
+    "board": "TEST",
+    "address": { "houseNumber": "123", "streetName": "Main St W", "city": "Hamilton", "province": "ON", "postalCode": "L8P 1A1", "country": "CA" },
+    "coordinates": { "lat": 43.2557, "lng": -79.8711 },
+    "listingStatus": "active",
+    "listingStatusRaw": "For sale",
+    "transactionType": "sale",
+    "listPrice": 799000,
+    "propertyType": "single_detached",
+    "floorAreaSqft": 1650,
+    "floorAreaSqm": 153,
+    "bedrooms": 3,
+    "bathrooms": 2,
+    "description": "SAMPLE DATA. Detached brick home near downtown.",
+    "photoCount": 0,
+    "photoUrls": [],
+    "listingAgent": { "name": "Sample Agent", "brokerageName": "Sample Realty" }
+  },
+  {
+    "propertyKey": "property_address|CA|ON|hamilton|king st e|45|",
+    "listingKey": "TEST:X7654321",
+    "mlsNumber": "X7654321",
+    "board": "TEST",
+    "address": { "houseNumber": "45", "streetName": "King St E", "city": "Hamilton", "province": "ON", "country": "CA" },
+    "coordinates": { "lat": 43.2575, "lng": -79.8660 },
+    "listingStatus": "active",
+    "listingStatusRaw": "For sale",
+    "transactionType": "sale",
+    "listPrice": 549000,
+    "propertyType": "condo",
+    "floorAreaSqft": 820,
+    "bedrooms": 2,
+    "bathrooms": 1,
+    "description": "SAMPLE DATA. Two-bedroom condo.",
+    "photoCount": 0,
+    "photoUrls": []
+  }
+]

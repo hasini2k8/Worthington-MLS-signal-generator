@@ -1,0 +1,20 @@
+[
+  {
+    "_comment": "SAMPLE DATA in the documented jonn/us-realestate-multisource output shape",
+    "id": "ms-1001", "sourceIds": { "zillow": "910001", "redfin": "910001R" }, "foundOnSources": ["zillow", "redfin"],
+    "listingUrls": { "zillow": "https://www.zillow.com/homedetails/910001_zpid/", "redfin": "https://www.redfin.com/TX/Austin/home/910001" },
+    "address": "310 Sample Cv, Austin, TX 78704", "streetAddress": "310 Sample Cv", "city": "Austin", "state": "TX", "zipcode": "78704",
+    "latitude": 30.2460, "longitude": -97.7710, "price": 532000, "priceFormatted": "$532,000", "pricePerSqft": 322,
+    "bedrooms": 3, "bathrooms": 2, "sqft": 1650, "lotSize": 0.18, "yearBuilt": 1999, "propertyType": "SINGLE_FAMILY",
+    "listingStatus": "RECENTLY_SOLD", "daysOnMarket": 21, "agent": { "name": "Sample Agent", "brokerage": "Example Brokerage" },
+    "images": [], "scrapedAt": "2026-11-20T15:00:00.000Z"
+  },
+  {
+    "_comment": "SAMPLE DATA - active listing in the same shape",
+    "id": "ms-1002", "foundOnSources": ["realtor"], "listingUrls": ["https://www.realtor.com/realestateandhomes-detail/M910002"],
+    "address": "88 Placeholder Pl, Austin, TX 78704", "city": "Austin", "state": "TX", "zipcode": 78704,
+    "latitude": 30.2440, "longitude": -97.7690, "price": 549900, "bedrooms": 3, "bathrooms": 2.5, "sqft": 1720,
+    "propertyType": "TOWNHOUSE", "listingStatus": "FOR_SALE", "daysOnMarket": 5,
+    "agent": { "name": "Sample Agent Two", "phone": "(512) 555-0199" }, "images": [], "scrapedAt": "2026-11-20T15:00:00.000Z"
+  }
+]

@@ -1,0 +1,52 @@
+[
+  {
+    "Id": "90000001",
+    "MlsNumber": "TEST0001",
+    "StatusId": "1",
+    "PublicRemarks": "SAMPLE DATA. Bright one-bedroom suite with floor-to-ceiling windows, open-concept kitchen and a south-facing balcony.",
+    "LastUpdated": "2025-04-19 1:02:15 AM",
+    "Building": { "Bedrooms": "1", "BathroomTotal": "1", "SizeInterior": "55.7414 m2", "Type": "Apartment", "HeatingType": "Heat Pump" },
+    "Land": {},
+    "Individual": [{ "Name": "SAMPLE AGENT", "Phones": [{ "AreaCode": "416", "PhoneNumber": "555-0101" }], "Organization": { "Name": "Sample Realty Inc., Brokerage" } }],
+    "Property": {
+      "Price": "$699,000", "PriceUnformattedValue": "699000", "Type": "Single Family", "TransactionType": "For sale", "TransactionTypeId": "2",
+      "MaintenanceFee": "$517 Monthly", "TaxAmount": "$2,759",
+      "Address": { "AddressText": "1304 - 100 SAMPLE STREET W|Toronto (Waterfront Communities), Ontario M5V1M5", "City": "Toronto (Waterfront Communities)", "Province": "Ontario", "ProvinceCode": "ON", "Latitude": "43.6439952", "Longitude": "-79.4014727" },
+      "Parking": [{ "Name": "Underground" }],
+      "Photo": []
+    },
+    "UploadedBy": "Toronto Regional Real Estate Board",
+    "RelativeURLEn": "/real-estate/90000001/sample-listing",
+    "Tags": [{ "Label": "5 hours ago" }]
+  },
+  {
+    "Id": "90000002",
+    "MlsNumber": "TEST0002",
+    "StatusId": "1",
+    "PublicRemarks": "SAMPLE DATA. Detached three-bedroom family home on a deep lot, finished basement, detached garage.",
+    "LastUpdated": "2025-04-18 9:30:00 PM",
+    "Building": { "Bedrooms": "3 + 1", "BathroomTotal": "3", "SizeInterior": "1500 - 2000 sqft", "Type": "House", "HeatingType": "Forced air (Natural gas)" },
+    "Land": { "SizeTotal": "30 x 120 FT" },
+    "Individual": [{ "Name": "SAMPLE AGENT TWO", "Phones": [{ "AreaCode": "647", "PhoneNumber": "555-0102" }], "Organization": { "Name": "Example Homes Realty" } }],
+    "Property": {
+      "Price": "$1,349,900", "PriceUnformattedValue": "1349900", "Type": "Single Family", "TransactionType": "For sale", "TransactionTypeId": "2",
+      "TaxAmount": "$6,120",
+      "Address": { "AddressText": "42 EXAMPLE AVENUE|Toronto (East York), Ontario M4J 2A1", "City": "Toronto (East York)", "Province": "Ontario", "Latitude": "43.6905", "Longitude": "-79.3390" },
+      "Parking": [{ "Name": "Detached Garage" }, { "Name": "Private drive" }]
+    },
+    "UploadedBy": "Toronto Regional Real Estate Board",
+    "RelativeURLEn": "/real-estate/90000002/sample-listing-2"
+  },
+  {
+    "Id": "90000003",
+    "MlsNumber": "TEST0003",
+    "StatusId": "1",
+    "PublicRemarks": "SAMPLE DATA. Two-bedroom condo for lease, steps to transit.",
+    "Building": { "Bedrooms": "2", "BathroomTotal": "2", "SizeInterior": "800 sqft", "Type": "Apartment" },
+    "Property": {
+      "LeaseRent": "$2,900/Monthly", "Type": "Single Family", "TransactionType": "For lease", "TransactionTypeId": "3",
+      "Address": { "AddressText": "807 - 7 DEMO ROAD|Vancouver, British Columbia V6B 1A1", "City": "Vancouver", "Province": "British Columbia", "Latitude": "49.2790", "Longitude": "-123.1150" }
+    },
+    "UploadedBy": "Greater Vancouver Realtors"
+  }
+]

@@ -1,0 +1,36 @@
+[
+  {
+    "_comment": "SAMPLE DATA - Zillow-style active listing (subject for comps)",
+    "zpid": "900001", "statusType": "FOR_SALE", "unformattedPrice": 525000,
+    "addressStreet": "101 Sample Ln", "addressCity": "Austin", "addressState": "TX", "addressZipcode": "78704",
+    "beds": 3, "baths": 2, "area": 1650, "latLong": { "latitude": 30.2450, "longitude": -97.7700 },
+    "detailUrl": "https://www.zillow.com/homedetails/900001_zpid/", "hdpData": { "homeInfo": { "homeType": "SINGLE_FAMILY", "daysOnZillow": 12, "yearBuilt": 1998 } }
+  },
+  {
+    "_comment": "SAMPLE DATA - Realtor.com-style sold record",
+    "property_id": "R900002", "status": "sold", "list_price": 515000, "sold_price": 505000, "last_sold_date": "2026-09-14",
+    "location": { "address": { "line": "115 Example Dr", "city": "Austin", "state_code": "TX", "postal_code": "78704", "coordinate": { "lat": 30.2475, "lon": -97.7680 } } },
+    "description": { "beds": 3, "baths": 2, "sqft": 1580, "year_built": 2001, "type": "single_family", "text": "SAMPLE DATA. Updated kitchen, large yard." },
+    "href": "https://www.realtor.com/realestateandhomes-detail/R900002"
+  },
+  {
+    "_comment": "SAMPLE DATA - Redfin-style sold record",
+    "propertyId": "900003", "mlsId": "TESTMLS3", "mlsStatus": "Sold", "price": 548000, "soldDate": "2026-07-02",
+    "streetAddress": "220 Demo St", "city": "Austin", "state": "TX", "zip": "78704",
+    "beds": 4, "baths": 2.5, "sqFt": 1800, "yearBuilt": 2005, "latitude": 30.2400, "longitude": -97.7750,
+    "url": "/TX/Austin/220-Demo-St-78704/home/900003"
+  },
+  {
+    "_comment": "SAMPLE DATA - Redfin-style sold record, outside radius",
+    "propertyId": "900004", "mlsStatus": "Sold", "price": 610000, "soldDate": "2026-08-20",
+    "streetAddress": "9 Faraway Ct", "city": "Round Rock", "state": "TX", "zip": "78664",
+    "beds": 3, "baths": 2, "sqFt": 1700, "latitude": 30.5083, "longitude": -97.6789
+  },
+  {
+    "_comment": "SAMPLE DATA - Zillow-style sold record",
+    "zpid": "900005", "statusType": "SOLD", "unformattedPrice": 489000,
+    "addressStreet": "47 Placeholder Ave", "addressCity": "Austin", "addressState": "TX", "addressZipcode": "78704",
+    "beds": 3, "baths": 2, "area": 1500, "latLong": { "latitude": 30.2500, "longitude": -97.7720 },
+    "hdpData": { "homeInfo": { "dateSold": 1756000000000, "lastSoldPrice": 489000, "homeType": "SINGLE_FAMILY" } }
+  }
+]
