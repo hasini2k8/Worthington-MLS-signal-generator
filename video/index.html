@@ -1,0 +1,488 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MLS Signal Generator — explainer</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600&display=swap" rel="stylesheet">
+<style>
+  body{margin:0;background:#141412;color:#ece8df;font:14px/1.4 "IBM Plex Sans",system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;gap:12px;padding:16px}
+  canvas{width:min(100%,1280px);height:auto;aspect-ratio:16/9;background:#f6f4ef;display:block}
+  .bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;width:min(100%,1280px)}
+  button{font:inherit;background:#ece8df;color:#141412;border:0;border-radius:2px;padding:7px 14px;cursor:pointer}
+  input[type=range]{flex:1;min-width:200px}
+  #status{color:#a39d91}
+</style>
+</head>
+<body>
+<canvas id="c" width="1280" height="720"></canvas>
+<div class="bar"><button id="play">Play</button><input id="seek" type="range" min="0" max="86" step="0.05" value="0"><span id="clock">0.0 s</span><button id="render">Render video</button><span id="status">Loading…</span></div>
+<script src="https://cdn.jsdelivr.net/npm/mp4-muxer@5.1.5/build/mp4-muxer.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/webm-muxer@5.0.3/build/webm-muxer.min.js"></script>
+<script>
+// Explainer for the MLS signal generator. Every frame is a pure function of time (draw(t)), so the
+// video can be encoded frame by frame with WebCodecs at a steady 30 fps, independent of playback.
+const W = 1280, H = 720, FPS = 30, DUR = 86;
+const C = { paper: '#f6f4ef', ink: '#1b1a17', muted: '#6d685e', faint: '#9a9488', rule: '#d8d2c6', accent: '#1f4a3b', accentSoft: '#e3ebe6', red: '#8a3424', field: '#fffdf8' };
+const BOARD = { TRREB: '#2f6fa7', Cornerstone: '#b7791f', Niagara: '#7b4fb5', Other: '#7a7f87' };
+const SERIF = '"Source Serif 4", Georgia, serif', SANS = '"IBM Plex Sans", system-ui, sans-serif', MONO = '"IBM Plex Mono", ui-monospace, monospace';
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+let D = null, mapImg = null;
+
+// ---------- helpers ----------
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+const out = (t) => 1 - Math.pow(1 - t, 3);
+const prog = (t, a, b) => clamp((t - a) / (b - a));
+const lerp = (a, b, k) => a + (b - a) * k;
+const money = (n) => '$' + Math.round(n).toLocaleString('en-CA');
+
+function text(s, x, y, o = {}) {
+  const { size = 20, w = 400, fam = SANS, color = C.ink, align = 'left', alpha = 1, track = 0, base = 'alphabetic' } = o;
+  if (alpha <= 0) return 0;
+  ctx.save(); ctx.globalAlpha *= alpha; ctx.font = `${w} ${size}px ${fam}`; ctx.fillStyle = color;
+  ctx.textAlign = align; ctx.textBaseline = base; ctx.letterSpacing = `${track}px`; ctx.fillText(s, x, y);
+  const wd = ctx.measureText(s).width; ctx.restore(); return wd;
+}
+function wrap(s, x, y, maxW, lh, o = {}) {
+  ctx.save(); ctx.font = `${o.w ?? 400} ${o.size ?? 20}px ${o.fam ?? SANS}`; ctx.letterSpacing = '0px';
+  const words = s.split(' '); const lines = []; let cur = '';
+  for (const wd of words) { const tryL = cur ? cur + ' ' + wd : wd; if (ctx.measureText(tryL).width > maxW && cur) { lines.push(cur); cur = wd; } else cur = tryL; }
+  if (cur) lines.push(cur); ctx.restore();
+  lines.forEach((l, i) => text(l, x, y + i * lh, o)); return lines.length;
+}
+function box(x, y, w, h, o = {}) {
+  const { fill = C.field, stroke = C.rule, r = 4, alpha = 1, lw = 1 } = o;
+  if (alpha <= 0) return;
+  ctx.save(); ctx.globalAlpha *= alpha; ctx.beginPath(); ctx.roundRect(x, y, w, h, r);
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); } if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke(); } ctx.restore();
+}
+function rule(x1, y1, x2, y2, o = {}) {
+  ctx.save(); ctx.globalAlpha *= o.alpha ?? 1; ctx.strokeStyle = o.color ?? C.ink; ctx.lineWidth = o.w ?? 1; if (o.dash) ctx.setLineDash(o.dash);
+  ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); ctx.restore();
+}
+function arrow(x1, y1, x2, y2, k, o = {}) {
+  if (k <= 0) return; const x = lerp(x1, x2, k), y = lerp(y1, y2, k);
+  rule(x1, y1, x, y, o); const a = Math.atan2(y2 - y1, x2 - x1);
+  ctx.save(); ctx.globalAlpha *= o.alpha ?? 1; ctx.fillStyle = o.color ?? C.ink; ctx.beginPath();
+  ctx.moveTo(x, y); ctx.lineTo(x - 11 * Math.cos(a - 0.4), y - 11 * Math.sin(a - 0.4)); ctx.lineTo(x - 11 * Math.cos(a + 0.4), y - 11 * Math.sin(a + 0.4)); ctx.fill(); ctx.restore();
+}
+function envelope(x, y, s = 1, o = {}) {
+  ctx.save(); ctx.globalAlpha *= o.alpha ?? 1; ctx.translate(x, y); ctx.scale(s, s);
+  ctx.beginPath(); ctx.roundRect(-8, -6, 16, 12, 1.5); ctx.fillStyle = o.fill ?? C.field; ctx.fill(); ctx.strokeStyle = o.color ?? C.accent; ctx.lineWidth = 1.4; ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(-8, -6); ctx.lineTo(0, 1); ctx.lineTo(8, -6); ctx.stroke(); ctx.restore();
+}
+function chip(s, x, y, o = {}) {
+  ctx.save(); ctx.font = `${o.w ?? 500} ${o.size ?? 14}px ${o.fam ?? SANS}`; ctx.letterSpacing = `${o.track ?? 0}px`; const tw = ctx.measureText(s).width; ctx.restore();
+  const pad = o.pad ?? 10, h = (o.size ?? 14) + 14;
+  box(x, y, tw + pad * 2, h, { fill: o.fill ?? C.accentSoft, stroke: o.stroke ?? null, r: o.r ?? 3, alpha: o.alpha ?? 1 });
+  text(s, x + pad, y + h / 2 + 1, { ...o, base: 'middle', size: o.size ?? 14, w: o.w ?? 500, color: o.color ?? C.accent });
+  return tw + pad * 2;
+}
+function eyebrow(s, x, y, o = {}) { return text(s.toUpperCase(), x, y, { size: 13, w: 500, color: C.muted, track: 1.6, ...o }); }
+
+/** Step heading used on every content scene. */
+function heading(step, title, sub, a, { x = 64, y = 84, maxW = 1100 } = {}) {
+  if (step) eyebrow(`Step ${step}`, x, y, { alpha: a, color: C.accent });
+  const n = wrap(title, x, y + 44, maxW, 44, { fam: SERIF, size: 38, w: 600, alpha: a });
+  if (sub) wrap(sub, x, y + 44 + n * 44 - 6, maxW, 26, { size: 18, color: C.muted, alpha: a });
+}
+
+// ---------- map ----------
+const Z = 16, TS = 256, SCALE = 0.8, MAPX = 840, MAPY = 372;
+let MC = [0, 0];
+function world(lat, lng) {
+  const s = TS * 2 ** Z, sin = Math.sin((lat * Math.PI) / 180);
+  return [((lng + 180) / 360) * s, (0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI)) * s];
+}
+const toCanvas = (lat, lng) => { const [x, y] = world(lat, lng); return [MAPX + (x - MC[0]) * SCALE, MAPY + (y - MC[1]) * SCALE]; };
+const radiusPx = () => (D.radius / ((156543.03392 * Math.cos((D.centre.lat * Math.PI) / 180)) / 2 ** Z)) * SCALE;
+
+async function buildMap() {
+  MC = world(D.centre.lat, D.centre.lng);
+  const x0 = MC[0] - MAPX / SCALE, x1 = MC[0] + (W - MAPX) / SCALE, y0 = MC[1] - MAPY / SCALE, y1 = MC[1] + (H - MAPY) / SCALE;
+  const tiles = [];
+  for (let tx = Math.floor(x0 / TS); tx <= Math.floor(x1 / TS); tx++) for (let ty = Math.floor(y0 / TS); ty <= Math.floor(y1 / TS); ty++) tiles.push([tx, ty]);
+  const off = document.createElement('canvas'); off.width = W; off.height = H; const o = off.getContext('2d');
+  o.fillStyle = C.rule; o.fillRect(0, 0, W, H);
+  o.filter = 'grayscale(1) sepia(0.14) contrast(0.88) brightness(1.06)';
+  await Promise.all(tiles.map(([tx, ty]) => new Promise((res) => {
+    const img = new Image(); img.crossOrigin = 'anonymous';
+    img.onload = () => { o.drawImage(img, MAPX + (tx * TS - MC[0]) * SCALE, MAPY + (ty * TS - MC[1]) * SCALE, TS * SCALE + 0.5, TS * SCALE + 0.5); res(); };
+    img.onerror = res; img.src = `https://tile.openstreetmap.org/${Z}/${tx}/${ty}.png`;
+  })));
+  o.filter = 'none'; o.fillStyle = 'rgba(246,244,239,0.38)'; o.fillRect(0, 0, W, H);
+  mapImg = off;
+}
+
+// Dots: board copies of one home sit side by side so they can visibly merge later.
+let DOTS = [];
+function buildDots() {
+  const byGroup = {};
+  D.listings.forEach((l, i) => { if (l.group != null) (byGroup[l.group] ??= []).push(i); });
+  DOTS = D.listings.map((l, i) => {
+    const [x, y] = toCanvas(l.lat, l.lng);
+    let dx = 0;
+    if (l.group != null) { const g = byGroup[l.group]; const k = g.indexOf(i); dx = (k - (g.length - 1) / 2) * 11; }
+    // stable pseudo-random reveal order
+    const order = ((i * 7919) % 127) / 127;
+    return { ...l, x, y, dx, order, lead: l.group != null && byGroup[l.group][0] === i };
+  });
+}
+
+function mapLayer(t, { appear = 1, circle = 0, outsideFade = 0, merge = 0, mapAlpha = 1 } = {}) {
+  ctx.save(); ctx.globalAlpha = mapAlpha; ctx.drawImage(mapImg, 0, 0); ctx.restore();
+  // circle
+  if (circle > 0) {
+    const r = radiusPx(), [cx, cy] = toCanvas(D.centre.lat, D.centre.lng);
+    ctx.save(); ctx.globalAlpha = mapAlpha;
+    ctx.fillStyle = `rgba(31,74,59,${0.07 * circle})`; ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = C.accent; ctx.lineWidth = 2; ctx.setLineDash([7, 5]); ctx.beginPath(); ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * circle); ctx.stroke();
+    ctx.setLineDash([]); ctx.fillStyle = C.accent; ctx.beginPath(); ctx.arc(cx, cy, 4, 0, Math.PI * 2); ctx.fill();
+    if (circle > 0.95) { rule(cx, cy, cx + r, cy, { color: C.accent, w: 1.5, alpha: mapAlpha }); text('500 m', cx + r / 2, cy - 10, { size: 15, w: 600, color: C.accent, align: 'center', alpha: prog(circle, 0.95, 1) * mapAlpha }); }
+    ctx.restore();
+  }
+  // dots
+  for (const d of DOTS) {
+    const k = prog(appear, d.order * 0.85, d.order * 0.85 + 0.15);
+    if (k <= 0) continue;
+    const pop = k < 1 ? 0.4 + 0.6 * out(k) + Math.sin(k * Math.PI) * 0.35 : 1;
+    let col = BOARD[d.board] ?? BOARD.Other, a = 1, r = 5.2 * pop;
+    if (!d.inside) { a = lerp(1, 0.28, outsideFade); if (outsideFade > 0) col = mixHex(col, '#9a9488', outsideFade); }
+    let x = d.x + d.dx * (1 - ease(merge)), y = d.y;
+    if (d.inside && merge > 0) {
+      col = mixHex(col, C.accent, ease(prog(merge, 0.3, 1)));
+      if (!d.lead && d.group != null && d.dx !== 0) a *= 1 - prog(merge, 0.75, 1); // copies fold into one
+      r = lerp(5.2, 6.2, ease(merge)) * pop;
+    }
+    ctx.save(); ctx.globalAlpha = a * mapAlpha; ctx.fillStyle = col; ctx.strokeStyle = C.paper; ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); ctx.restore();
+  }
+  // After merging, many homes share one building: label those spots "×N" so 60 homes read as 60.
+  const badge = prog(merge, 0.85, 1);
+  if (badge > 0) {
+    const spots = new Map();
+    for (const d of DOTS) {
+      if (!d.inside || (d.group != null && !d.lead && d.dx !== 0 && DOTS.some((e) => e.group === d.group && e.lead))) continue;
+      const k = `${Math.round(d.x / 8)}:${Math.round(d.y / 8)}`;
+      const s = spots.get(k) ?? { x: d.x, y: d.y, homes: new Set() }; s.homes.add(d.group ?? `solo${d.x},${d.y}`); spots.set(k, s);
+    }
+    for (const s of spots.values()) {
+      if (s.homes.size < 2) continue;
+      const label = `×${s.homes.size}`;
+      ctx.save(); ctx.globalAlpha = badge * mapAlpha; ctx.font = `600 12px ${SANS}`; const tw = ctx.measureText(label).width;
+      ctx.fillStyle = C.paper; ctx.strokeStyle = C.accent; ctx.lineWidth = 1; ctx.beginPath(); ctx.roundRect(s.x + 7, s.y - 19, tw + 8, 17, 3); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = C.accent; ctx.textBaseline = 'middle'; ctx.fillText(label, s.x + 11, s.y - 10); ctx.restore();
+    }
+  }
+  text('Map © OpenStreetMap contributors', W - 14, H - 12, { size: 11, color: C.muted, align: 'right', alpha: mapAlpha });
+}
+function mixHex(a, b, k) {
+  const p = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)); const x = p(a), y = p(b);
+  return `rgb(${x.map((v, i) => Math.round(lerp(v, y[i], k))).join(',')})`;
+}
+/** Paper panel on the left of map scenes so captions stay readable. */
+function leftPanel(a = 1) {
+  ctx.save(); ctx.globalAlpha = a; const g = ctx.createLinearGradient(0, 0, 640, 0);
+  g.addColorStop(0, 'rgba(246,244,239,1)'); g.addColorStop(0.72, 'rgba(246,244,239,0.97)'); g.addColorStop(1, 'rgba(246,244,239,0)');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, 640, H); ctx.restore();
+}
+function legend(x, y, a) {
+  eyebrow('Board', x, y, { alpha: a, size: 12 });
+  let cx = x;
+  for (const [b, col] of Object.entries(BOARD)) {
+    ctx.save(); ctx.globalAlpha = a; ctx.fillStyle = col; ctx.beginPath(); ctx.arc(cx + 5, y + 22, 5, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+    cx += 16 + text(b, cx + 16, y + 27, { size: 14, color: C.ink, alpha: a }) + 18;
+  }
+}
+function bigStat(n, label, x, y, a, color = C.ink) {
+  text(n, x, y, { fam: SERIF, size: 64, w: 600, color, alpha: a });
+  text(label, x, y + 30, { size: 17, color: C.muted, alpha: a });
+}
+
+// ---------- scenes ----------
+const SCENES = [
+  { id: 'title', start: 0, end: 5 },
+  { id: 'hire', start: 5, end: 13 },
+  { id: 'read', start: 13, end: 25, joinNext: true },
+  { id: 'merge', start: 25, end: 35, joinNext: true },
+  { id: 'inventory', start: 35, end: 44 },
+  { id: 'week', start: 44, end: 56 },
+  { id: 'events', start: 56, end: 64 },
+  { id: 'address', start: 64, end: 71 },
+  { id: 'safety', start: 71, end: 79 },
+  { id: 'close', start: 79, end: 86 },
+];
+
+const draw = {
+  title(t) {
+    const a = ease(prog(t, 0.2, 1.2));
+    rule(64, 236, 64 + 1152 * ease(prog(t, 0.1, 1.4)), 236, { color: C.ink, w: 1.5 });
+    eyebrow('Worthington · MLS signal generator', 64, 214, { alpha: a });
+    text('How the MLS watcher works', 64, 322, { fam: SERIF, size: 72, w: 600, alpha: ease(prog(t, 0.5, 1.6)) });
+    wrap('It watches realtor.ca listings for an address or a neighbourhood, and tells Worthington when something changes.', 64, 380, 980, 34, { size: 24, color: C.muted, alpha: ease(prog(t, 1.0, 2.1)) });
+    text('Shown with real data from downtown Hamilton, Ontario · November 26, 2026', 64, 640, { size: 16, color: C.faint, alpha: ease(prog(t, 1.6, 2.6)) });
+  },
+
+  hire(t) {
+    heading(1, 'Worthington hires a watch', 'Either one address, or a circle up to 3 km with optional filters (property type, floor area).', ease(prog(t, 0, 0.8)));
+    const a = ease(prog(t, 0.4, 1.2));
+    const W1 = [96, 300, 300, 170], G1 = [884, 300, 300, 170];
+    for (const [[x, y, w, h], name, sub] of [[W1, 'Worthington', 'CRM · signals API'], [G1, 'Signal generator', 'this project']]) {
+      box(x, y, w, h, { fill: C.field, stroke: C.ink, alpha: a, lw: 1.5 });
+      text(name, x + 24, y + 62, { fam: SERIF, size: 30, w: 600, alpha: a });
+      text(sub, x + 24, y + 94, { size: 16, color: C.muted, alpha: a });
+    }
+    // request card travels W -> G
+    const k = ease(prog(t, 1.2, 3.4));
+    const cx = lerp(420, 474, k), cy = 270, ca = prog(t, 1.2, 1.5) * (1 - prog(t, 7.2, 7.8));
+    box(cx, cy, 380, 220, { fill: '#fff', stroke: C.rule, alpha: ca, r: 6 });
+    const L = ['POST /assign', '{', '  "kind": "neighbourhood",', '  "centre": { "lat": 43.2557,', '              "lng": -79.8711 },', '  "radiusMeters": 500', '}'];
+    L.forEach((s, i) => text(s, cx + 20, cy + 36 + i * 26, { fam: MONO, size: 15, w: i ? 400 : 500, color: i ? C.ink : C.accent, alpha: ca }));
+    // accepted comes back
+    const r = ease(prog(t, 4.0, 5.4));
+    if (t > 4.0) {
+      const px = lerp(884, 400, r);
+      chip('200 · "status": "accepted"', px - (r < 1 ? 0 : 0), 500, { fam: MONO, size: 14, w: 500, alpha: prog(t, 4.0, 4.3) });
+    }
+    wrap('First read starts right away, then again every 7 days.', 884, 512, 300, 24, { size: 17, color: C.accent, w: 500, alpha: ease(prog(t, 5.6, 6.4)) });
+  },
+
+  read(t) {
+    mapLayer(t, { appear: prog(t, 1.4, 6.6), circle: ease(prog(t, 7.0, 8.8)), outsideFade: ease(prog(t, 9.0, 10.4)), mapAlpha: ease(prog(t, 0, 0.9)) });
+    leftPanel(1);
+    heading(2, 'It reads realtor.ca for that area', 'One Apify run covers the circle. Leases are dropped, and only listings inside the exact 500 m radius count.', ease(prog(t, 0.2, 1)), { maxW: 480, y: 76 });
+    const n = Math.round(D.read * prog(t, 1.4, 6.6));
+    bigStat(String(n), 'board listings read', 64, 420, ease(prog(t, 1.2, 1.8)));
+    const ins = ease(prog(t, 9.0, 10.4));
+    bigStat(String(D.inside), 'inside the 500 m circle', 300, 420, ins, C.accent);
+    legend(64, 520, ease(prog(t, 2, 2.8)));
+    chip('realtor.ca via Apify · 1 run · ~15 s', 64, 600, { alpha: ease(prog(t, 1.0, 1.6)), fill: '#fff', stroke: C.rule, color: C.ink, w: 400 });
+  },
+
+  merge(t) {
+    mapLayer(t, { appear: 1, circle: 1, outsideFade: 1, merge: prog(t, 1.0, 5.0) });
+    leftPanel(1);
+    heading(3, 'Optional: merge copies of one home across boards', 'Off by default, matching the spec (one signal per board listing). Turned on, same address, unit, status and price within 3% become one home.', 1, { maxW: 500, y: 76 });
+    const k = ease(prog(t, 1.0, 5.0));
+    const n = Math.round(lerp(D.inside, D.homes, k));
+    text(String(n), 64, 330, { fam: SERIF, size: 64, w: 600, color: C.accent });
+    text(k < 1 ? 'board listings' : 'homes', 64, 360, { size: 17, color: C.muted });
+    text(`${D.inside} → ${D.homes}`, 260, 330, { fam: SERIF, size: 30, w: 600, color: C.muted, alpha: prog(t, 5, 5.6) });
+    // examples
+    D.examples.slice(0, 3).forEach((ex, i) => {
+      const a = ease(prog(t, 2.0 + i * 0.8, 2.8 + i * 0.8)), y = 410 + i * 86;
+      rule(64, y, 560, y, { color: C.rule, alpha: a });
+      text(ex.address, 64, y + 30, { fam: SERIF, size: 19, w: 600, alpha: a });
+      text(money(ex.price), 560, y + 30, { size: 16, w: 600, align: 'right', alpha: a });
+      let cx = 64;
+      for (const b of ex.boards) { cx += chip(`${b.board} ${b.mls}`, cx, y + 44, { size: 12, fill: '#fff', stroke: BOARD[b.board], color: BOARD[b.board], alpha: a }) + 8; }
+      chip('= 1 home', cx + 6, y + 44, { size: 12, alpha: a * prog(t, 5.0, 5.6) });
+    });
+  },
+
+  inventory(t) {
+    mapLayer(t, { appear: 1, circle: 1, outsideFade: 1, merge: 1 });
+    leftPanel(1);
+    heading(4, 'First run: one signal per listing', `Each becomes a listing_inventory signal to POST /signals with the contract’s own credential. Spec default here: ${D.inside}. Shown with merging on: ${D.homes}.`, ease(prog(t, 0, 0.8)), { maxW: 480, y: 76 });
+    // Worthington target
+    const tx = 1150, ty = 150; box(1060, 92, 180, 112, { fill: C.field, stroke: C.ink, lw: 1.5 });
+    text('Worthington', 1150, 136, { fam: SERIF, size: 22, w: 600, align: 'center' });
+    const homes = DOTS.filter((d) => d.inside && (d.group == null || d.lead || d.dx === 0)).filter((d, i, arr) => arr.findIndex((e) => e.group === d.group) === i);
+    let landed = 0;
+    homes.forEach((d, i) => {
+      const s = 1.0 + i * 0.09, k = prog(t, s, s + 1.1);
+      if (k <= 0) return;
+      if (k >= 1) { landed++; return; }
+      const e = ease(k), mx = lerp(d.x, tx, e), my = lerp(d.y, ty, e) - Math.sin(e * Math.PI) * 90;
+      envelope(mx, my, 1.15, { alpha: 1 });
+    });
+    text(`${landed} × 201 Created`, 1150, 178, { fam: MONO, size: 14, w: 500, color: C.accent, align: 'center' });
+    bigStat(String(landed), 'signals accepted', 64, 420, 1, C.accent);
+    text('eventType: "listing_inventory"', 64, 510, { fam: MONO, size: 15, color: C.muted, alpha: ease(prog(t, 1.5, 2.2)) });
+    text('Two watches on the same area each get their own signals,', 64, 560, { size: 16, color: C.muted, alpha: ease(prog(t, 3, 3.8)) });
+    text('but realtor.ca is only read once (shared cache).', 64, 584, { size: 16, color: C.muted, alpha: ease(prog(t, 3, 3.8)) });
+  },
+
+  week(t) {
+    heading(5, 'Every 7 days it reads again and sends only what changed', 'Illustrative change on a real listing from the Hamilton read.', ease(prog(t, 0, 0.8)));
+    const ex = D.examples[3] ?? D.examples[0], newPrice = Math.round(ex.price * 0.966 / 1000) * 1000 - 100;
+    const a = ease(prog(t, 0.5, 1.3));
+    box(64, 230, 520, 300, { fill: C.field, stroke: C.ink, lw: 1.5, alpha: a });
+    const wk = t < 3 ? 'Week 1' : 'Week 2';
+    chip(wk, 88, 252, { alpha: a, size: 13 });
+    if (t > 3) chip('+7 days', 168, 252, { alpha: prog(t, 3, 3.3), size: 13, fill: '#fff', stroke: C.rule, color: C.muted });
+    text(ex.address, 88, 330, { fam: SERIF, size: 28, w: 600, alpha: a });
+    text(`Hamilton, ON · listed on ${ex.boards.map((b) => b.board).join(' + ')}`, 88, 360, { size: 16, color: C.muted, alpha: a });
+    const drop = ease(prog(t, 3.4, 4.4));
+    text(money(ex.price), 88, 440, { fam: SERIF, size: 46, w: 600, color: drop > 0 ? C.faint : C.ink, alpha: a });
+    if (drop > 0) {
+      ctx.save(); ctx.font = `600 46px ${SERIF}`; const pw = ctx.measureText(money(ex.price)).width; ctx.restore();
+      rule(88, 425, 88 + pw * drop, 425, { color: C.red, w: 3 });
+      text(money(newPrice), 88 + pw + 28, 440, { fam: SERIF, size: 46, w: 600, color: C.accent, alpha: drop });
+    }
+    chip(`diff: listPrice ${ex.price.toLocaleString('en-CA')} → ${newPrice.toLocaleString('en-CA')}`, 88, 470, { fam: MONO, size: 13, alpha: ease(prog(t, 4.6, 5.2)) });
+    arrow(600, 380, 668, 380, ease(prog(t, 5.2, 5.9)), { color: C.ink, w: 1.5 });
+    // envelope card
+    const ea = ease(prog(t, 5.6, 6.2));
+    box(684, 200, 532, 360, { fill: '#fff', stroke: C.rule, r: 6, alpha: ea });
+    text('POST /signals  ·  content.body', 708, 234, { fam: MONO, size: 14, w: 500, color: C.accent, alpha: ea });
+    const L = ['{', '  "schema": "worthington.mls_signal.v1",', '  "eventType": "price_change",', '  "priority": "normal",', '  "diff": [{ "path": "listPrice",', `            "from": ${ex.price}, "to": ${newPrice} }],`, '  "listing": { …new snapshot… },', '  "previous": { …last week… },', '  "contract": { "contractId": "…", … }', '}'];
+    L.forEach((s, i) => text(s, 708, 270 + i * 26, { fam: MONO, size: 14.5, alpha: ease(prog(t, 6.0 + i * 0.22, 6.4 + i * 0.22)) }));
+    chip('201 Created', 708, 580, { fam: MONO, size: 14, alpha: ease(prog(t, 9.0, 9.5)) });
+    text('No change on a listing? No signal.', 870, 598, { size: 17, color: C.muted, alpha: ease(prog(t, 9.6, 10.3)) });
+  },
+
+  events(t) {
+    heading(6, 'What it reports', 'One signal per home per weekly read, with the full before/after.', ease(prog(t, 0, 0.8)));
+    const E = [
+      ['listing_new', 'A home comes on the market in the area'],
+      ['price_change', 'List or sold price moved'],
+      ['status_change', 'Conditional, sold, terminated, expired…'],
+      ['relisted', 'New MLS number at a home that had left the market'],
+      ['listing_updated', 'Other details changed. Low priority when only the text or photos changed'],
+      ['listing_removed', 'Gone for two weekly reads in a row (one miss is never enough)'],
+    ];
+    E.forEach(([name, desc], i) => {
+      const col = i % 3, row = Math.floor(i / 3), x = 64 + col * 392, y = 250 + row * 190, a = ease(prog(t, 0.8 + i * 0.35, 1.5 + i * 0.35));
+      box(x, y, 368, 160, { fill: C.field, stroke: C.rule, alpha: a });
+      rule(x, y, x + 368, y, { color: C.accent, w: 3, alpha: a });
+      text(name, x + 22, y + 46, { fam: MONO, size: 18, w: 500, color: C.accent, alpha: a });
+      wrap(desc, x + 22, y + 82, 324, 25, { size: 17, alpha: a });
+    });
+  },
+
+  address(t) {
+    heading(7, 'Address watches work the same way', 'The first read sends one property_baseline with everything found at that address.', ease(prog(t, 0, 0.8)));
+    const ex = D.examples[0];
+    const m = ease(prog(t, 1.6, 3.0));
+    ex.boards.forEach((b, i) => {
+      const y0 = 270 + i * 120, y = lerp(y0, 330, m), a = ease(prog(t, 0.6 + i * 0.3, 1.2 + i * 0.3)) * (i === 0 ? 1 : 1 - m);
+      box(64, y, 400, 96, { fill: C.field, stroke: BOARD[b.board], lw: 1.5, alpha: a });
+      text(b.board, 88, y + 40, { size: 15, w: 600, color: BOARD[b.board], alpha: a });
+      text(`MLS® ${b.mls}`, 88, y + 70, { fam: MONO, size: 15, alpha: a });
+    });
+    const ha = ease(prog(t, 2.6, 3.2));
+    box(64, 330, 400, 96, { fill: C.field, stroke: C.ink, lw: 1.5, alpha: ha });
+    text(ex.address, 88, 370, { fam: SERIF, size: 22, w: 600, alpha: ha });
+    text(`${money(ex.price)} · on ${ex.boards.length} boards · 1 home`, 88, 400, { size: 15, color: C.muted, alpha: ha });
+    arrow(480, 378, 600, 378, ease(prog(t, 3.3, 3.9)), { w: 1.5 });
+    const ea = ease(prog(t, 3.8, 4.4));
+    box(616, 290, 330, 176, { fill: '#fff', stroke: C.rule, r: 6, alpha: ea });
+    ['"eventType": "property_baseline"', '"propertyId": "prop-123"', '"relatedListings": [ … ]'].forEach((s, i) => text(s, 638, 336 + i * 34, { fam: MONO, size: 14.5, alpha: ea }));
+    arrow(960, 378, 1040, 378, ease(prog(t, 4.6, 5.2)), { w: 1.5 });
+    const wa = ease(prog(t, 5.0, 5.6));
+    box(1056, 318, 170, 120, { fill: C.field, stroke: C.ink, lw: 1.5, alpha: wa });
+    text('Worthington', 1141, 372, { fam: SERIF, size: 21, w: 600, align: 'center', alpha: wa });
+    text('201 Created', 1141, 404, { fam: MONO, size: 13, color: C.accent, align: 'center', alpha: wa });
+  },
+
+  safety(t) {
+    heading(8, 'Built not to cry wolf', 'What happens when things go wrong.', ease(prog(t, 0, 0.8)));
+    const R = [
+      ['Scrape fails or comes back partial', 'Nothing is marked removed. It retries after 1, 5, 15, then 60 minutes.'],
+      ['Too many listings for one read', 'The area is split into smaller tiles until every read is complete.'],
+      ['Pause · resume · expiry · revoke', 'The watch stops exactly when Worthington says, and never sends past its expiry date.'],
+    ];
+    R.forEach(([a1, b1], i) => {
+      const y = 260 + i * 120, a = ease(prog(t, 0.8 + i * 0.7, 1.5 + i * 0.7));
+      rule(64, y, 1216, y, { color: C.rule, alpha: a });
+      text(String(i + 1).padStart(2, '0'), 64, y + 56, { fam: SERIF, size: 34, w: 600, color: C.accent, alpha: a });
+      text(a1, 140, y + 50, { fam: SERIF, size: 26, w: 600, alpha: a });
+      wrap(b1, 140, y + 84, 1040, 26, { size: 18, color: C.muted, alpha: a });
+    });
+  },
+
+  close(t) {
+    const a = ease(prog(t, 0, 0.9));
+    eyebrow('Where it stands', 64, 150, { alpha: a });
+    text('Built to the spec, tested on live Hamilton data', 64, 214, { fam: SERIF, size: 50, w: 600, alpha: a });
+    const S2 = [[String(D.read), 'board listings read'], [String(D.inside), `inside the circle (${D.homes} homes)`], ['32', 'tests, incl. the spec’s acceptance list'], ['~10¢', 'per weekly read of this area']];
+    S2.forEach(([n, l], i) => {
+      const x = 64 + i * 290, sa = ease(prog(t, 0.6 + i * 0.3, 1.3 + i * 0.3));
+      rule(x, 290, x + 260, 290, { color: C.ink, w: 1.5, alpha: sa });
+      text(n, x, 370, { fam: SERIF, size: 60, w: 600, color: i === 1 ? C.accent : C.ink, alpha: sa });
+      text(l, x, 404, { size: 17, color: C.muted, alpha: sa });
+    });
+    const na = ease(prog(t, 2.4, 3.2));
+    eyebrow('Next', 64, 512, { alpha: na, color: C.accent });
+    wrap('Worthington accepts listing signals · choose where the generator runs · pick a geocoder for address watches', 64, 552, 1100, 32, { size: 22, alpha: na });
+  },
+};
+
+function frame(t) {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = C.paper; ctx.fillRect(0, 0, W, H);
+  const i = Math.max(0, SCENES.findIndex((s) => t >= s.start && t < s.end));
+  const s = SCENES[i === -1 ? SCENES.length - 1 : i] ?? SCENES.at(-1);
+  draw[s.id](t - s.start);
+  // fades between scenes (map scenes flow into each other)
+  const prev = SCENES[SCENES.indexOf(s) - 1];
+  const fin = prev?.joinNext ? 1 : prog(t, s.start, s.start + 0.4);
+  const fout = s.joinNext ? 1 : 1 - prog(t, s.end - 0.4, s.end);
+  const veil = 1 - Math.min(fin, fout);
+  if (veil > 0) { ctx.fillStyle = `rgba(246,244,239,${veil})`; ctx.fillRect(0, 0, W, H); }
+  if (s.id !== 'title' && s.id !== 'close') text('MLS signal generator', W - 24, 36, { size: 13, w: 500, color: C.faint, align: 'right', track: 1.2 });
+}
+window.renderAt = (t) => frame(t);
+
+// ---------- player ----------
+let playing = false, t0 = 0, base = 0;
+const seek = document.getElementById('seek'), clock = document.getElementById('clock'), status = document.getElementById('status');
+function tick(now) {
+  if (!playing) return;
+  const t = base + (now - t0) / 1000;
+  if (t >= DUR) { playing = false; document.getElementById('play').textContent = 'Play'; frame(DUR - 0.001); return; }
+  frame(t); seek.value = t; clock.textContent = t.toFixed(1) + ' s'; requestAnimationFrame(tick);
+}
+document.getElementById('play').onclick = (e) => { playing = !playing; e.target.textContent = playing ? 'Pause' : 'Play'; if (playing) { base = +seek.value >= DUR ? 0 : +seek.value; t0 = performance.now(); requestAnimationFrame(tick); } };
+seek.oninput = () => { frame(+seek.value); clock.textContent = (+seek.value).toFixed(1) + ' s'; };
+
+// ---------- encoder ----------
+async function render(name = 'mls-signal-generator-explainer') {
+  const total = Math.round(DUR * FPS);
+  const avc = { codec: 'avc1.640028', width: W, height: H, bitrate: 6_000_000, framerate: FPS };
+  const vp9 = { codec: 'vp09.00.31.08', width: W, height: H, bitrate: 6_000_000, framerate: FPS };
+  let cfg, muxer, ext;
+  if (window.VideoEncoder && (await VideoEncoder.isConfigSupported(avc)).supported) {
+    cfg = avc; ext = 'mp4';
+    muxer = new Mp4Muxer.Muxer({ target: new Mp4Muxer.ArrayBufferTarget(), video: { codec: 'avc', width: W, height: H }, fastStart: 'in-memory' });
+  } else if (window.VideoEncoder && (await VideoEncoder.isConfigSupported(vp9)).supported) {
+    cfg = vp9; ext = 'webm';
+    muxer = new WebMMuxer.Muxer({ target: new WebMMuxer.ArrayBufferTarget(), video: { codec: 'V_VP9', width: W, height: H, frameRate: FPS } });
+  } else throw new Error('No WebCodecs video encoder available');
+  let err = null;
+  const enc = new VideoEncoder({ output: (chunk, meta) => muxer.addVideoChunk(chunk, meta), error: (e) => { err = e; } });
+  enc.configure(cfg);
+  const started = performance.now();
+  for (let f = 0; f < total; f++) {
+    if (err) throw err;
+    frame(f / FPS);
+    const vf = new VideoFrame(cv, { timestamp: Math.round((f * 1e6) / FPS), duration: Math.round(1e6 / FPS) });
+    enc.encode(vf, { keyFrame: f % (FPS * 2) === 0 }); vf.close();
+    while (enc.encodeQueueSize > 6) await new Promise((r) => enc.addEventListener('dequeue', r, { once: true }));
+    if (f % 30 === 0) status.textContent = `Encoding ${Math.round((f / total) * 100)}%`;
+  }
+  await enc.flush(); muxer.finalize();
+  const buf = muxer.target.buffer;
+  status.textContent = 'Saving…';
+  const res = await fetch(`/save/${name}.${ext}`, { method: 'POST', body: buf });
+  const info = { ...(await res.json()), codec: cfg.codec, frames: total, seconds: DUR, encodeSeconds: Math.round((performance.now() - started) / 1000) };
+  status.textContent = `Saved ${info.saved}`;
+  return info;
+}
+window.renderVideo = render;
+document.getElementById('render').onclick = () => render().catch((e) => { status.textContent = 'Failed: ' + e.message; });
+
+// ---------- boot ----------
+window.ready = (async () => {
+  D = await (await fetch('data.json')).json();
+  await Promise.all([`600 72px ${SERIF}`, `400 20px ${SERIF}`, `400 20px ${SANS}`, `500 20px ${SANS}`, `600 20px ${SANS}`, `400 15px ${MONO}`, `500 15px ${MONO}`].map((f) => document.fonts.load(f)));
+  await buildMap(); buildDots();
+  frame(0); status.textContent = 'Ready';
+  return true;
+})();
+</script>
+</body>
+</html>
