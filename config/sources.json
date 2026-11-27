@@ -1,0 +1,71 @@
+{
+  "_comment": "Scrape jobs. Run one with: node src/cli.js scrape <name>  (or 'all'). 'source' picks the adapter: ca = Realtor.ca, us = Zillow/Redfin/Realtor.com.",
+  "jobs": [
+    {
+      "name": "toronto-for-sale",
+      "source": "ca",
+      "actor": "scrapemind/realtor-ca-scraper",
+      "input": {
+        "startUrls": [
+          { "url": "https://www.realtor.ca/map#ZoomLevel=11&Center=43.708087%2C-79.376385&LatitudeMax=43.85&LongitudeMax=-79.1&LatitudeMin=43.58&LongitudeMin=-79.64&Sort=6-D&PropertyTypeGroupID=1&TransactionTypeId=2&PropertySearchTypeId=0&Currency=CAD" }
+        ],
+        "maxListings": 200,
+        "numberOfWorkers": 5,
+        "getDetails": true,
+        "simplifyOutput": false
+      }
+    },
+    {
+      "name": "us-sold",
+      "source": "us",
+      "runner": "homeharvest",
+      "_note": "FREE: HomeHarvest (open source) pulls Realtor.com sold homes with sold price + sold date. Needs Python and: pip install -U homeharvest",
+      "input": { "location": "Austin, TX", "listingType": "sold", "pastDays": 180, "limit": 300 }
+    },
+    {
+      "name": "us-for-sale",
+      "source": "us",
+      "runner": "homeharvest",
+      "_note": "FREE: active Realtor.com listings for the same market; these get sold comps.",
+      "input": { "location": "Austin, TX", "listingType": "for_sale", "limit": 100 }
+    },
+    {
+      "name": "us-sold-apify",
+      "disabled": true,
+      "source": "us",
+      "actor": "jonn/us-realestate-multisource",
+      "_note": "Recently sold homes from Zillow + Realtor.com + Redfin, merged per property. ~$3 per 1,000 results plus Apify proxy usage. Replace location with your markets (city 'Miami, FL', ZIP '78701' or slug 'austin-tx'; an array works too).",
+      "input": {
+        "location": "austin-tx",
+        "listingType": "sold",
+        "sources": ["zillow", "realtor", "redfin"],
+        "maxResults": 200,
+        "propertyType": [],
+        "scrapeDetails": false,
+        "enableDeduplication": true,
+        "enableDeltaTracking": false,
+        "maxConcurrency": 2,
+        "proxyConfiguration": { "useApifyProxy": true, "apifyProxyGroups": ["RESIDENTIAL"] }
+      }
+    },
+    {
+      "name": "us-for-sale-apify",
+      "disabled": true,
+      "source": "us",
+      "actor": "jonn/us-realestate-multisource",
+      "_note": "Active listings for the same markets; these become the subjects that get sold comps.",
+      "input": {
+        "location": "austin-tx",
+        "listingType": "for_sale",
+        "sources": ["zillow", "realtor", "redfin"],
+        "maxResults": 200,
+        "propertyType": [],
+        "scrapeDetails": true,
+        "enableDeduplication": true,
+        "enableDeltaTracking": false,
+        "maxConcurrency": 2,
+        "proxyConfiguration": { "useApifyProxy": true, "apifyProxyGroups": ["RESIDENTIAL"] }
+      }
+    }
+  ]
+}
