@@ -1,0 +1,13 @@
+# One generator with persistent storage.   docker compose up -d   ·   docker compose run --rm generator node scripts/doctor.js
+services:
+  generator:
+    build: .
+    restart: unless-stopped
+    env_file: .env          # SIGNAL_GENERATOR_ASSIGN_SECRET, API_BASE_URL, REALTOR_CA_APIFY_TOKEN, ...
+    ports:
+      - "8791:8791"         # Worthington calls this (SIGNAL_GENERATOR_BASE_URL); keep it off the public internet if you can
+    volumes:
+      - mls-data:/data      # watches.json (0600, contract credentials) + mls-snapshots/
+    stop_grace_period: 75s  # a little longer than SHUTDOWN_TIMEOUT_MS
+volumes:
+  mls-data:

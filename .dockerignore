@@ -1,0 +1,11 @@
+.env
+.claude
+data
+output
+node_modules
+video
+test
+samples
+docs
+config
+*.md

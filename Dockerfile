@@ -1,0 +1,27 @@
+# MLS scraper signal generator. No npm dependencies, so the image is the Node runtime plus src/.
+#   docker build -t mls-generator .
+#   docker run --env-file .env -p 8791:8791 -v mls-data:/data mls-generator
+FROM node:22-alpine
+
+ENV NODE_ENV=production \
+    PORT=8791 \
+    GENERATOR_WATCH_FILE=/data/watches.json \
+    GENERATOR_SNAPSHOT_DIR=/data/mls-snapshots
+
+WORKDIR /app
+COPY package.json ./
+COPY src ./src
+COPY scripts/doctor.js ./scripts/doctor.js
+
+# Watches (with contract credentials) and snapshots live on a volume, owned by the unprivileged user.
+RUN mkdir -p /data && chown node:node /data
+USER node
+VOLUME ["/data"]
+
+EXPOSE 8791
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD wget -qO- "http://127.0.0.1:${PORT}/health" >/dev/null || exit 1
+
+# SIGTERM triggers the graceful shutdown in src/signal/index.js (SHUTDOWN_TIMEOUT_MS, default 60 s).
+STOPSIGNAL SIGTERM
+CMD ["node", "src/signal/index.js"]
