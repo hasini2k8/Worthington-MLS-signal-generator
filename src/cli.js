@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { mapRealtorCa } from './adapters/realtorCa.js';
 import { mapUs } from './adapters/us.js';
 import { runActor, runItems } from './apify.js';
-import { openDb, upsert, query, getListing, getHistory, stats } from './db.js';
+import { openDb, closeDb, upsert, query, getListing, getHistory, stats } from './db.js';
 import { findComps } from './comps.js';
 import { listingSheet, indexPage, fileName, money } from './generate/sheet.js';
 import { toCsv, toJson } from './generate/export.js';
@@ -56,7 +56,7 @@ function runHomeHarvest(input, outPath) {
   return JSON.parse(readFileSync(outPath, 'utf8'));
 }
 
-function ingest(db, items, source) {
+async function ingest(db, items, source) {
   const map = ADAPTERS[source];
   if (!map) throw new Error('--source must be "ca" or "us"');
   const records = [];
@@ -65,7 +65,7 @@ function ingest(db, items, source) {
   for (const item of items) {
     try { records.push(map(item)); raws.push(item); } catch { skipped++; }
   }
-  const s = upsert(db, records, raws);
+  const s = await upsert(db, records, raws);
   console.log(`Stored ${records.length} listings (${s.inserted} new, ${s.updated} updated, ${s.changed} with price/status changes)${skipped ? `, skipped ${skipped} unrecognised records` : ''}.`);
 }
 
@@ -78,12 +78,16 @@ function table(rows) {
   })));
 }
 
-const compsFor = (db, l) => findComps(l, query(db, { country: l.country }), {
+const compsFor = async (db, l) => findComps(l, await query(db, { country: l.country }), {
   radiusKm: Number(o.radius) || 2, monthsBack: Number(o.months) || 12, limit: Number(o.limit) || 10, includeActive: o.active,
 });
 
 async function main() {
-  const db = cmd && cmd !== 'help' ? openDb() : null;
+  const db = cmd && cmd !== 'help' ? await openDb() : null;
+  try { await run(db); } finally { await closeDb(db); }
+}
+
+async function run(db) {
   switch (cmd) {
     case 'scrape': {
       const { jobs } = JSON.parse(readFileSync(o.config, 'utf8'));
@@ -102,18 +106,18 @@ async function main() {
           items = await runActor(job.actor, job.input);
           writeFileSync(rawPath, JSON.stringify(items));
         }
-        ingest(db, items, job.source);
+        await ingest(db, items, job.source);
       }
       break;
     }
-    case 'fetch-run': ingest(db, await runItems(arg), o.source); break;
-    case 'import': ingest(db, JSON.parse(readFileSync(arg, 'utf8')), o.source); break;
-    case 'list': table(query(db, filters())); break;
-    case 'stats': console.table(stats(db)); break;
+    case 'fetch-run': await ingest(db, await runItems(arg), o.source); break;
+    case 'import': await ingest(db, JSON.parse(readFileSync(arg, 'utf8')), o.source); break;
+    case 'list': table(await query(db, filters())); break;
+    case 'stats': console.table(await stats(db)); break;
     case 'comps': {
-      const l = getListing(db, arg);
+      const l = await getListing(db, arg);
       if (!l) throw new Error(`No listing ${arg}`);
-      const { comps, summary } = compsFor(db, l);
+      const { comps, summary } = await compsFor(db, l);
       console.log(`Subject: ${l.streetAddress}, ${l.city} · ${l.bedrooms} bd · ${l.livingAreaSqft ?? '?'} sqft · ${money(l.listPrice, l.currency)}`);
       table(comps);
       if (summary) console.log(`Median ${money(summary.medianPrice, l.currency)} · median $/sqft ${summary.medianPricePerSqft ?? '—'} · indicated value ${money(summary.estimatedValue, l.currency)}`);
@@ -122,8 +126,8 @@ async function main() {
     case 'sheets': {
       const out = o.out ?? 'output/sheets';
       mkdirSync(out, { recursive: true });
-      const listings = query(db, filters());
-      for (const l of listings) writeFileSync(join(out, fileName(l)), listingSheet(l, { comps: compsFor(db, l), history: getHistory(db, l.uid) }));
+      const listings = await query(db, filters());
+      for (const l of listings) writeFileSync(join(out, fileName(l)), listingSheet(l, { comps: await compsFor(db, l), history: await getHistory(db, l.uid) }));
       writeFileSync(join(out, 'index.html'), indexPage(listings));
       // Static-hosting config so the folder can be deployed as-is (npm run deploy:preview).
       writeFileSync(join(out, 'vercel.json'), JSON.stringify({
@@ -134,7 +138,7 @@ async function main() {
       break;
     }
     case 'export': {
-      const rows = query(db, filters());
+      const rows = await query(db, filters());
       const fmt = o.format === 'json' ? 'json' : 'csv';
       const out = o.out ?? `output/listings.${fmt}`;
       mkdirSync(join(out, '..'), { recursive: true });

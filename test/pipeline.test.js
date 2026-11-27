@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { mapRealtorCa } from '../src/adapters/realtorCa.js';
 import { mapUs, detectSource } from '../src/adapters/us.js';
 import { areaSqft, num } from '../src/schema.js';
-import { openDb, upsert, query, getHistory, getListing } from '../src/db.js';
+import { openDb, closeDb, upsert, query, getHistory, getListing, stats } from '../src/db.js';
 import { findComps } from '../src/comps.js';
 import { listingSheet } from '../src/generate/sheet.js';
 import { toCsv } from '../src/generate/export.js';
@@ -94,29 +94,40 @@ test('jonn/us-realestate-multisource mapping', () => {
   assert.equal(active.agentPhone, '(512) 555-0199');
 });
 
-test('db upsert, history, comps, outputs', () => {
-  const db = openDb(':memory:');
-  const s1 = upsert(db, us.map(mapUs));
-  assert.equal(s1.inserted, 5);
-  // Re-scrape with a price drop on the subject
-  const changed = us.map((r) => (r.zpid === '900001' ? { ...r, unformattedPrice: 509000 } : r)).map(mapUs);
-  const s2 = upsert(db, changed);
-  assert.equal(s2.changed, 1);
-  assert.equal(getHistory(db, 'zillow:900001').length, 2);
+// Embedded Postgres by default; set TEST_DATABASE_URL=postgres://… to run against a real, throwaway server.
+test('db upsert, history, comps, outputs', async () => {
+  const db = await openDb(process.env.TEST_DATABASE_URL || 'pglite:memory');
+  try {
+    if (process.env.TEST_DATABASE_URL) await db.query('TRUNCATE listings, history');
+    const s1 = await upsert(db, us.map(mapUs));
+    assert.equal(s1.inserted, 5);
+    // Re-scrape with a price drop on the subject
+    const changed = us.map((r) => (r.zpid === '900001' ? { ...r, unformattedPrice: 509000 } : r)).map(mapUs);
+    const s2 = await upsert(db, changed);
+    assert.equal(s2.changed, 1);
+    assert.equal((await getHistory(db, 'zillow:900001')).length, 2);
+    assert.equal((await upsert(db, changed)).changed, 0, 'storing identical data again is not a change');
 
-  const subject = getListing(db, 'zillow:900001');
-  const { comps, summary } = findComps(subject, query(db, { country: 'US' }), { monthsBack: 24 });
-  assert.deepEqual(comps.map((c) => c.uid).sort(), ['realtor_com:R900002', 'redfin:900003', 'zillow:900005']);
-  assert.equal(summary.count, 3);
-  assert.ok(summary.estimatedValue > 450000 && summary.estimatedValue < 600000);
+    const subject = await getListing(db, 'zillow:900001');
+    assert.equal(subject.listPrice, 509000);
+    assert.ok(Array.isArray(subject.photos));
+    assert.equal(await getListing(db, 'no-such-listing'), undefined);
+    const { comps, summary } = findComps(subject, await query(db, { country: 'us' }), { monthsBack: 24 });
+    assert.deepEqual(comps.map((c) => c.uid).sort(), ['realtor_com:R900002', 'redfin:900003', 'zillow:900005']);
+    assert.equal(summary.count, 3);
+    assert.ok(summary.estimatedValue > 450000 && summary.estimatedValue < 600000);
 
-  const html = listingSheet(subject, { comps: { comps, summary }, history: getHistory(db, subject.uid) });
-  assert.match(html, /101 Sample Ln/);
-  assert.match(html, /Comparable sales/);
-  assert.match(html, /Price &amp; status history/);
+    const html = listingSheet(subject, { comps: { comps, summary }, history: await getHistory(db, subject.uid) });
+    assert.match(html, /101 Sample Ln/);
+    assert.match(html, /Comparable sales/);
+    assert.match(html, /Price &amp; status history/);
 
-  const csv = toCsv(query(db, {}));
-  assert.equal(csv.trim().split('\r\n').length, 6);
+    const csv = toCsv(await query(db, {}));
+    assert.equal(csv.trim().split('\r\n').length, 6);
+    const st = await stats(db);
+    assert.equal(st.reduce((n, r) => n + r.n, 0), 5);
+    assert.equal(typeof st[0].avgPrice, 'number');
+  } finally { await closeDb(db); }
 });
 
 test('sheet escapes HTML from scraped text', () => {
