@@ -1,0 +1,550 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Generator playground</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<style>
+:root{--paper:#f6f4ef;--card:#fffdf8;--sunk:#efece5;--ink:#1b1a17;--muted:#6d685e;--faint:#9a9488;--rule:#e2ddd2;--rule-strong:#cfc8ba;
+--accent:#1f4a3b;--accent-soft:#e3ebe6;--red:#8a3424;--red-soft:#f6e3dd;--amber:#87560a;--amber-soft:#f6ead2;--blue:#2f5f8a;--blue-soft:#e2ebf4;
+--serif:"Source Serif 4",Georgia,serif;--sans:"IBM Plex Sans",system-ui,sans-serif;--mono:"IBM Plex Mono",ui-monospace,monospace}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--paper:#131311;--card:#1b1a17;--sunk:#22211d;--ink:#ece8df;--muted:#a39d91;--faint:#77726a;--rule:#2e2c28;--rule-strong:#413e38;--accent:#8cc2a8;--accent-soft:#1d2b25;--red:#e39a85;--red-soft:#36211b;--amber:#e0b860;--amber-soft:#33281a;--blue:#8fb6dc;--blue-soft:#1a2531}}
+:root[data-theme=dark]{--paper:#131311;--card:#1b1a17;--sunk:#22211d;--ink:#ece8df;--muted:#a39d91;--faint:#77726a;--rule:#2e2c28;--rule-strong:#413e38;--accent:#8cc2a8;--accent-soft:#1d2b25;--red:#e39a85;--red-soft:#36211b;--amber:#e0b860;--amber-soft:#33281a;--blue:#8fb6dc;--blue-soft:#1a2531}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:14px/1.5 var(--sans);-webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums}
+button,input,select{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+[hidden]{display:none!important}
+
+/* header */
+header{position:sticky;top:0;z-index:10;background:color-mix(in srgb,var(--paper) 92%,transparent);backdrop-filter:blur(6px);border-bottom:1px solid var(--rule)}
+.hbar{display:flex;align-items:center;gap:18px;flex-wrap:wrap;max-width:1480px;margin:0 auto;padding:12px 28px}
+.brand{margin-right:auto;display:flex;flex-direction:column}
+.brand h1{font:600 19px/1.15 var(--serif);margin:0;letter-spacing:-.005em}
+.brand p{margin:2px 0 0;font-size:12.5px;color:var(--muted)}
+.state{display:inline-flex;align-items:center;gap:7px;font-size:12.5px;color:var(--muted);white-space:nowrap}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--faint);flex:none}.dot.on{background:#3a9a6b;box-shadow:0 0 0 3px color-mix(in srgb,#3a9a6b 20%,transparent)}.dot.off{background:var(--red)}
+.sim{display:flex;align-items:center;gap:8px;padding:4px 4px 4px 12px;border:1px solid var(--rule);border-radius:8px;background:var(--card)}
+.sim>span{font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--faint)}
+.sim select{border:0;background:var(--sunk);border-radius:6px;height:30px;padding:0 8px;font-size:13px;cursor:pointer}
+.linkbtn{background:none;border:0;padding:4px 2px;color:var(--muted);font-size:13px;cursor:pointer;text-decoration:underline;text-decoration-color:var(--rule-strong);text-underline-offset:3px}
+.linkbtn:hover{color:var(--ink)}.linkbtn.danger:hover{color:var(--red)}
+
+/* layout */
+main{display:grid;grid-template-columns:minmax(360px,420px) minmax(0,1fr);gap:24px;max-width:1480px;margin:0 auto;padding:24px 28px 56px;align-items:start}
+.col{display:flex;flex-direction:column;gap:20px;min-width:0}
+.card{background:var(--card);border:1px solid var(--rule);border-radius:10px}
+.ch{display:flex;align-items:baseline;gap:10px;padding:16px 18px 0}
+.ch h2{font:600 15px/1.2 var(--serif);margin:0}
+.ch .step{font:600 11px/1 var(--sans);color:var(--accent);background:var(--accent-soft);border-radius:4px;padding:4px 6px;align-self:center}
+.ch .aside{margin-left:auto;font-size:12px;color:var(--faint)}
+.cb{padding:14px 18px 18px}
+
+/* form */
+.seg{display:grid;grid-template-columns:1fr 1fr;background:var(--sunk);border-radius:8px;padding:3px;margin-bottom:16px}
+.seg button{height:32px;border:0;border-radius:6px;background:transparent;cursor:pointer;color:var(--muted);font-weight:500}
+.seg button[aria-pressed=true]{background:var(--card);color:var(--ink);box-shadow:0 1px 2px rgb(0 0 0/.08)}
+.lbl{display:block;font-size:12px;font-weight:500;color:var(--muted);margin:0 0 6px}
+.lbl b{color:var(--ink);font-weight:600}
+.grp{margin-bottom:16px}
+input[type=text],input[type=number],input[type=datetime-local]{width:100%;background:var(--paper);border:1px solid var(--rule-strong);border-radius:6px;padding:0 10px;height:36px;min-width:0}
+input:focus{outline:2px solid var(--accent);outline-offset:-1px;border-color:transparent}
+input[type=range]{width:100%;accent-color:var(--accent)}
+.where{display:flex;align-items:center;gap:8px;font-size:13px;padding:9px 11px;border-radius:6px;background:var(--sunk)}
+.where i{font-style:normal;color:var(--muted)}.where .linkbtn{margin-left:auto;font-size:12px}
+.radius{display:flex;align-items:center;gap:12px}.radius output{font:500 13px var(--mono);min-width:64px;text-align:right}
+.pills{display:flex;flex-wrap:wrap;gap:6px}
+.pills label{position:relative;cursor:pointer}
+.pills input{position:absolute;opacity:0;pointer-events:none}
+.pills span{display:inline-block;font-size:12.5px;padding:4px 10px;border-radius:999px;border:1px solid var(--rule-strong);color:var(--muted);transition:all .12s}
+.pills input:checked+span{background:var(--accent);border-color:var(--accent);color:#fff}
+.pills input:focus-visible+span{outline:2px solid var(--accent);outline-offset:2px}
+.pills label:hover span{border-color:var(--ink)}
+.range2{display:grid;grid-template-columns:1fr auto 1fr 70px;gap:8px;align-items:center}
+.range2 em{font-style:normal;color:var(--faint)}
+.range2 select{height:36px;border:1px solid var(--rule-strong);border-radius:6px;background:var(--paper);padding:0 6px}
+.two{display:grid;grid-template-columns:1fr 110px;gap:8px}
+details.more{border-top:1px solid var(--rule);margin:4px -18px 16px;padding:10px 18px 0}
+details.more summary{cursor:pointer;font-size:12.5px;color:var(--muted);list-style:none}details.more summary::before{content:"+ "}details.more[open] summary::before{content:"− "}
+details.more[open]{padding-bottom:4px}
+.primary{width:100%;height:40px;border:0;border-radius:8px;background:var(--accent);color:#fff;font-weight:600;cursor:pointer}
+.primary:hover{filter:brightness(1.08)}.primary:disabled{opacity:.5;cursor:default}
+.note{margin-top:12px;font-size:13px;padding:10px 12px;border-radius:6px}
+.note.ok{background:var(--accent-soft);color:var(--accent)}.note.bad{background:var(--red-soft);color:var(--red)}
+
+/* watches */
+.watch{padding:14px 18px;border-top:1px solid var(--rule)}
+.watch:first-child{border-top:0}
+.wt{display:flex;align-items:center;gap:8px}
+.wt .id{font:500 13px var(--mono)}
+.badge{font-size:11px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;padding:2px 7px;border-radius:4px}
+.badge.active{background:var(--accent-soft);color:var(--accent)}.badge.paused{background:var(--amber-soft);color:var(--amber)}.badge.expired{background:var(--red-soft);color:var(--red)}
+.wd{font-size:13px;color:var(--muted);margin:3px 0 10px}
+.progress{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--accent);margin:-2px 0 10px}
+.spin{width:12px;height:12px;border-radius:50%;border:2px solid var(--accent-soft);border-top-color:var(--accent);animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.spin{animation:none}}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:1px;background:var(--rule);border:1px solid var(--rule);border-radius:6px;overflow:hidden;margin-bottom:10px}
+.stats div{background:var(--card);padding:7px 9px}
+.stats b{display:block;font:600 15px/1.2 var(--sans)}.stats span{font-size:11px;color:var(--muted)}
+.wf{font-size:12px;color:var(--muted);display:flex;gap:4px 14px;flex-wrap:wrap;margin-bottom:10px}
+.wf .warn{color:var(--red)}
+.acts{display:flex;align-items:center;gap:6px}
+.btn{height:30px;padding:0 12px;border:1px solid var(--rule-strong);border-radius:6px;background:var(--card);cursor:pointer;font-size:12.5px;font-weight:500}
+.btn:hover:not(:disabled){border-color:var(--ink)}
+.btn.go{background:var(--ink);border-color:var(--ink);color:var(--paper)}.btn.go:hover:not(:disabled){filter:brightness(1.2)}
+.btn:disabled{opacity:.45;cursor:default}
+.acts .linkbtn{margin-left:auto;font-size:12px}
+.reply{font:11.5px var(--mono);color:var(--faint);margin-top:8px;word-break:break-word}
+.empty{padding:22px 18px;color:var(--muted);font-size:13px;text-align:center}
+.live ul{margin:0;padding-left:18px;font-size:12.5px;color:var(--muted)}.live li+li{margin-top:4px}
+
+/* right column */
+.strip{display:grid;grid-template-columns:repeat(4,1fr);background:var(--card);border:1px solid var(--rule);border-radius:10px;overflow:hidden}
+.strip div{padding:12px 16px;border-left:1px solid var(--rule)}.strip div:first-child{border-left:0}
+.strip b{display:block;font:600 22px/1.15 var(--serif)}.strip span{font-size:12px;color:var(--muted)}
+.strip .bad b{color:var(--red)}
+#map{height:400px;border-radius:10px 10px 0 0;z-index:0}
+.legend{display:flex;gap:16px;flex-wrap:wrap;padding:9px 16px;font-size:12px;color:var(--muted);border-top:1px solid var(--rule)}
+.legend i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px;vertical-align:0}
+.legend .ring{background:transparent;border:2px solid var(--accent);width:11px;height:11px}
+.legend .ring.next{border:1.5px dashed var(--muted)}
+.fbar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:12px 18px 0}
+.fchip{height:28px;padding:0 10px;border-radius:999px;border:1px solid var(--rule-strong);background:transparent;font-size:12.5px;color:var(--muted);cursor:pointer}
+.fchip b{font-weight:600;color:var(--ink);margin-left:4px}
+.fchip[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:var(--paper)}.fchip[aria-pressed=true] b{color:var(--paper)}
+.fbar select{margin-left:auto;height:28px;border:1px solid var(--rule-strong);border-radius:6px;background:var(--card);font-size:12.5px;padding:0 6px}
+#feed{margin-top:12px;border-top:1px solid var(--rule)}
+.sig{border-bottom:1px solid var(--rule)}.sig:last-child{border-bottom:0}
+.sig>button{all:unset;box-sizing:border-box;display:grid;grid-template-columns:70px 150px minmax(0,1fr) auto 14px;gap:12px;align-items:center;width:100%;padding:10px 18px;cursor:pointer}
+.sig>button:hover{background:var(--sunk)}
+.sig .time{font:12px var(--mono);color:var(--faint)}
+.ev{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:500;white-space:nowrap}
+.ev::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor;flex:none}
+.ev.g{color:var(--accent)}.ev.a{color:var(--amber)}.ev.b{color:var(--blue)}.ev.r{color:var(--red)}.ev.n{color:var(--muted)}
+.sig .title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tags{display:flex;gap:6px;justify-content:flex-end}
+.tag{font:11.5px var(--mono);color:var(--muted);background:var(--sunk);border-radius:4px;padding:1px 6px;white-space:nowrap}
+.tag.low{background:var(--blue-soft);color:var(--blue);font-family:var(--sans)}
+.chev{color:var(--faint);transition:transform .15s;font-size:12px}.sig>button[aria-expanded=true] .chev{transform:rotate(90deg)}
+.detail{padding:4px 18px 16px 100px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px}
+.detail h4{margin:0 0 6px;font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--faint)}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:3px 14px;font-size:12.5px;margin:0}.kv dt{color:var(--muted)}.kv dd{margin:0}
+.diff{font-size:12.5px;width:100%;border-collapse:collapse}.diff td{padding:3px 8px 3px 0;border-bottom:1px solid var(--rule)}.diff .from{color:var(--faint);text-decoration:line-through}.diff .to{font-weight:600}
+.detail details{grid-column:1/-1}.detail details summary{cursor:pointer;font-size:12.5px;color:var(--muted)}
+pre{margin:8px 0 0;padding:12px;background:var(--sunk);border-radius:6px;font:11.5px/1.55 var(--mono);overflow:auto;max-height:360px;white-space:pre-wrap;word-break:break-word}
+.more-feed{display:block;margin:10px auto 14px}
+.logs{font:11.5px/1.6 var(--mono);padding:4px 18px 14px;max-height:260px;overflow:auto;color:var(--muted)}
+.logs .warn{color:var(--amber)}.logs .error{color:var(--red)}
+details.log>summary{padding:14px 18px;cursor:pointer;font-size:13px;color:var(--muted)}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%) translateY(10px);background:var(--ink);color:var(--paper);padding:9px 16px;border-radius:8px;font-size:13px;opacity:0;transition:all .2s;pointer-events:none;z-index:20;max-width:90vw}
+.toast.show{opacity:1;transform:translateX(-50%)}
+.leaflet-container{font:13px var(--sans);background:var(--sunk)}
+.tiles{filter:grayscale(1) sepia(.1) contrast(.88) brightness(1.05)}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]) .tiles{filter:grayscale(1) invert(1) contrast(.82) brightness(.88)}}
+.leaflet-popup-content-wrapper,.leaflet-popup-tip{background:var(--card);color:var(--ink);border-radius:8px}
+.leaflet-popup-content{margin:12px 14px}.pop b{display:block;font:600 14px/1.3 var(--serif)}.pop div{font-size:12.5px;color:var(--muted)}.pop .p{color:var(--ink);font-weight:600;margin-top:4px}
+@media (max-width:1000px){header{position:static}main{grid-template-columns:1fr;padding:16px}.hbar{padding:12px 16px}.detail{padding-left:18px;grid-template-columns:1fr}
+  .sig>button{grid-template-columns:auto minmax(0,1fr) 14px;row-gap:2px}.sig .time{grid-row:1}.sig .ev{grid-row:1}.sig .title{grid-column:1/-1}.sig .tags{display:none}
+  .strip{grid-template-columns:repeat(2,1fr)}.strip div:nth-child(3){border-left:0}.strip div:nth-child(n+3){border-top:1px solid var(--rule)}}
+@media (max-width:560px){.sim{width:100%;flex-wrap:wrap;padding:8px}.sim>span{width:100%}.sim select{flex:1 1 140px;min-width:0}}
+</style>
+</head>
+<body>
+<header>
+  <div class="hbar">
+    <div class="brand">
+      <h1>MLS signal generator · playground</h1>
+      <p>The real generator, reading real listings, sending to a stand-in for Worthington.</p>
+    </div>
+    <span class="state"><span class="dot" id="gdot"></span><span id="gstate">Starting…</span></span>
+    <div class="sim" role="group" aria-label="Simulation settings">
+      <span>Simulate</span>
+      <select id="source" aria-label="Listings source"><option value="live">Live realtor.ca</option><option value="sample">Made-up listings</option></select>
+      <select id="wmode" aria-label="Worthington behaviour"><option value="normal">Worthington accepts</option><option value="unavailable">Worthington is down (503)</option><option value="rejected">Credential rejected (401)</option></select>
+    </div>
+    <button class="linkbtn danger" id="reset" type="button">Reset</button>
+  </div>
+</header>
+
+<main>
+  <div class="col">
+    <section class="card" aria-labelledby="h-hire">
+      <div class="ch"><span class="step">1</span><h2 id="h-hire">Hire a watch</h2><span class="aside">POST /assign</span></div>
+      <div class="cb">
+        <div class="seg" role="group" aria-label="Watch type">
+          <button type="button" data-kind="neighbourhood" aria-pressed="true">Neighbourhood</button>
+          <button type="button" data-kind="property_address" aria-pressed="false">Address</button>
+        </div>
+
+        <div id="nb">
+          <div class="grp"><span class="lbl">Centre</span>
+            <div class="where"><span id="centreText">43.2557, −79.8711</span><i>· click the map to move</i></div>
+          </div>
+          <div class="grp"><label class="lbl" for="radius">Radius <b id="radiusVal">500 m</b></label>
+            <div class="radius"><input id="radius" type="range" min="100" max="3000" step="50" value="500"><output id="radiusArea">0.79 km²</output></div>
+          </div>
+          <div class="grp"><span class="lbl">Property types <span style="font-weight:400">(none selected = any)</span></span><div class="pills" id="types"></div></div>
+          <div class="grp"><span class="lbl">Floor area <span style="font-weight:400">(optional)</span></span>
+            <div class="range2"><input id="famin" type="number" min="0" placeholder="min" aria-label="Minimum floor area"><em>–</em><input id="famax" type="number" min="0" placeholder="max" aria-label="Maximum floor area"><select id="faunit" aria-label="Unit"><option>sqft</option><option>sqm</option></select></div>
+          </div>
+        </div>
+
+        <div id="addr" hidden>
+          <div class="grp"><label class="lbl" for="line">Address</label>
+            <div class="two"><input id="line" type="text" value="11 Rebecca Street, Hamilton, ON" autocomplete="off"><input id="aunit" type="text" placeholder="Unit" aria-label="Unit (optional)"></div>
+          </div>
+          <div class="grp"><span class="lbl">Map pin <span style="font-weight:400">(optional)</span></span>
+            <div class="where"><span id="pinText">None. It's looked up from the address.</span><button class="linkbtn" id="clearPin" type="button" hidden>Clear</button></div>
+            <p id="addrHint" style="margin:6px 0 0;font-size:12px;color:var(--faint)"></p>
+          </div>
+          <div class="grp"><label class="lbl" for="pid">Worthington property id <span style="font-weight:400">(optional binding)</span></label><input id="pid" type="text" placeholder="e.g. prop-123"></div>
+        </div>
+
+        <details class="more"><summary>More options: events, expiry, contract id</summary>
+          <div class="grp" style="margin-top:10px"><span class="lbl">Events this watch receives</span><div class="pills" id="interest"></div></div>
+          <div class="grp" style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+            <label><span class="lbl">Expires</span><input id="expires" type="datetime-local"></label>
+            <label><span class="lbl">Contract id</span><input id="cid" type="text" placeholder="automatic"></label>
+          </div>
+        </details>
+        <button class="primary" id="hire" type="button">Hire watch</button>
+        <div class="note" id="hireResult" role="status" hidden></div>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="h-watches">
+      <div class="ch"><span class="step">2</span><h2 id="h-watches">Watches</h2><span class="aside">Run now = admin /scrape</span></div>
+      <div id="watches" style="margin-top:8px"><p class="empty">No watches yet. Hire one above.</p></div>
+    </section>
+
+    <section class="card live" id="liveCard" hidden aria-labelledby="h-live">
+      <div class="ch"><span class="step">3</span><h2 id="h-live">Live market</h2><span class="aside">realtor.ca via Apify</span></div>
+      <div class="cb">
+        <ul>
+          <li>Each <b>Run now</b> reads the area once: about 8¢ per 100 listings, capped at 1,000 listings (~80¢).</li>
+          <li>Runs within <span id="liveCache">10</span> minutes reuse that read for free, so nothing new will show up.</li>
+          <li>Signals beyond the first run appear only when the real market changes: a price cut, a new listing, a sale.</li>
+          <li>An area with more than 1,000 listings is reported incomplete and sends nothing. Use a smaller radius.</li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="card" id="listCard" hidden aria-labelledby="h-list">
+      <div class="ch"><span class="step">3</span><h2 id="h-list">Change the market</h2><span class="aside">made-up listings</span></div>
+      <div class="cb" style="padding-bottom:8px"><p style="margin:0;font-size:12.5px;color:var(--muted)">Edit a price or status, or take a listing off the market. Save, then <b>Run now</b> on a watch.</p></div>
+      <div style="overflow-x:auto"><table class="diff" style="font-size:12.5px"><tbody id="rows"></tbody></table></div>
+      <div class="cb" style="display:flex;gap:10px;align-items:center"><button class="btn go" id="save" type="button" disabled>Save changes</button><button class="linkbtn" id="revert" type="button">Restore originals</button></div>
+    </section>
+  </div>
+
+  <div class="col">
+    <div class="strip" aria-label="Summary">
+      <div><b id="sRead">0</b><span id="sReadLbl">listings read</span></div>
+      <div><b id="sWatches">0</b><span>active watches</span></div>
+      <div><b id="sSent">0</b><span>signals accepted</span></div>
+      <div id="sErrBox"><b id="sErr">0</b><span>failed or duplicate answers</span></div>
+    </div>
+
+    <section class="card" aria-label="Map">
+      <div id="map"></div>
+      <div class="legend" id="legend"></div>
+    </section>
+
+    <section class="card" aria-labelledby="h-feed">
+      <div class="ch"><span class="step">4</span><h2 id="h-feed">What Worthington receives</h2><span class="aside">POST /signals</span></div>
+      <div class="fbar" id="fbar"></div>
+      <div id="feed"><p class="empty">Signals appear here when a watch runs.</p></div>
+    </section>
+
+    <section class="card"><details class="log"><summary>Generator log</summary><div class="logs" id="logs"></div></details></section>
+  </div>
+</main>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => { const e = document.createElement(tag); for (const [k, v] of Object.entries(props)) { if (k === 'class') e.className = v; else if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else if (v !== undefined && v !== null && v !== false) e.setAttribute(k, v === true ? '' : v); } for (const c of kids.flat()) if (c != null && c !== false) e.append(c.nodeType ? c : String(c)); return e; };
+const money = (n) => (n == null ? '—' : '$' + Math.round(n).toLocaleString('en-CA'));
+const num = (n) => (n == null ? '—' : Number(n).toLocaleString('en-CA'));
+const label = (s) => String(s ?? '').replaceAll('_', ' ');
+const clock = (iso) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+function rel(iso) { if (!iso) return null; const s = (Date.parse(iso) - Date.now()) / 1000; const a = Math.abs(s); const v = a < 60 ? `${Math.round(a)} s` : a < 3600 ? `${Math.round(a / 60)} min` : a < 172800 ? `${Math.round(a / 3600)} h` : `${Math.round(a / 86400)} days`; return s > 0 ? `in ${v}` : `${v} ago`; }
+function toast(m) { const t = $('toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 2800); }
+async function api(path, body) { const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) }); return r.json(); }
+// The same home is often listed on two boards; the board tag tells those rows apart.
+const boardShort = (b) => (/toronto/i.test(b) ? 'TRREB' : /cornerstone/i.test(b) ? 'Cornerstone' : /niagara/i.test(b) ? 'Niagara' : /oakville/i.test(b) ? 'OMDREB' : String(b).replace(/ (Association|Real Estate Board).*$/i, '').slice(0, 18));
+const addrLine = (a) => a ? [a.addressLine2 && `${a.addressLine2} -`, a.houseNumber, a.streetName].filter(Boolean).join(' ') : '';
+
+const TYPES = ['single_detached', 'semi_detached', 'townhouse', 'condo', 'apartment', 'duplex', 'multi_family', 'land', 'other'];
+const EVENTS = ['property_baseline', 'listing_inventory', 'listing_new', 'price_change', 'status_change', 'relisted', 'listing_updated', 'listing_removed'];
+const EV = {
+  property_baseline: ['Baseline', 'g'], listing_inventory: ['On market', 'g'], listing_new: ['New listing', 'g'],
+  price_change: ['Price change', 'a'], status_change: ['Status change', 'a'], relisted: ['Relisted', 'a'],
+  listing_updated: ['Details updated', 'b'], listing_removed: ['Removed', 'r'],
+};
+const DEFAULT_INTEREST = { property_address: EVENTS, neighbourhood: EVENTS.filter((e) => e !== 'property_baseline') };
+const STATUSES = ['active', 'conditional', 'sold', 'terminated', 'expired', 'suspended'];
+const RAW = { active: 'For sale', conditional: 'Sold conditional', sold: 'Sold', terminated: 'Terminated', expired: 'Expired', suspended: 'Suspended' };
+let kind = 'neighbourhood';
+const centre = { lat: 43.2557, lng: -79.8711 }; let pin = null;
+let S = null; let sampleRows = []; let dirty = false;
+const open = new Set(); let evFilter = ''; let showAll = false; const replies = {};
+const keys = { watches: '', feed: '', rows: '', fbar: '', map: '' };
+
+// ---------- hire form ----------
+for (const t of TYPES) $('types').append(el('label', {}, el('input', { type: 'checkbox', value: t }), el('span', {}, label(t))));
+function renderInterest() { $('interest').replaceChildren(...EVENTS.map((e) => el('label', {}, el('input', { type: 'checkbox', value: e, checked: DEFAULT_INTEREST[kind].includes(e) }), el('span', {}, EV[e][0])))); }
+renderInterest();
+document.querySelectorAll('[data-kind]').forEach((b) => b.addEventListener('click', () => {
+  kind = b.dataset.kind; document.querySelectorAll('[data-kind]').forEach((x) => x.setAttribute('aria-pressed', x === b));
+  $('nb').hidden = kind !== 'neighbourhood'; $('addr').hidden = kind !== 'property_address'; renderInterest(); drawPreview();
+}));
+function syncRadius() { const r = +$('radius').value; $('radiusVal').textContent = r >= 1000 ? `${(r / 1000).toFixed(r % 1000 ? 2 : 0)} km` : `${r} m`; $('radiusArea').textContent = `${(Math.PI * (r / 1000) ** 2).toFixed(2)} km²`; drawPreview(); }
+$('radius').addEventListener('input', syncRadius);
+function syncCentre() { $('centreText').textContent = `${centre.lat.toFixed(4)}, ${centre.lng.toFixed(4)}`.replace('-', '−'); }
+function syncPin() { $('pinText').textContent = pin ? `${pin.lat.toFixed(5)}, ${pin.lng.toFixed(5)}` : 'None. It\'s looked up from the address.'; $('clearPin').hidden = !pin; }
+$('clearPin').addEventListener('click', () => { pin = null; syncPin(); drawPreview(); });
+
+$('hire').addEventListener('click', async () => {
+  const out = $('hireResult'); out.hidden = true;
+  const body = { interest: [...$('interest').querySelectorAll('input:checked')].map((i) => i.value) };
+  if ($('cid').value.trim()) body.contractId = $('cid').value.trim();
+  if ($('expires').value) body.expiresAt = new Date($('expires').value).toISOString();
+  if (kind === 'neighbourhood') {
+    const filters = {}; const pt = [...$('types').querySelectorAll('input:checked')].map((i) => i.value); if (pt.length) filters.propertyTypes = pt;
+    const min = $('famin').value; const max = $('famax').value;
+    if (min !== '' || max !== '') filters.floorArea = { ...(min !== '' && { min: Number(min) }), ...(max !== '' && { max: Number(max) }), unit: $('faunit').value };
+    body.subject = { kind: 'neighbourhood', provider: 'mls', centre: { ...centre }, radiusMeters: Number($('radius').value), ...(Object.keys(filters).length && { filters }) };
+  } else {
+    const address = { line: $('line').value.trim() };
+    if ($('aunit').value.trim()) address.addressLine2 = $('aunit').value.trim();
+    if (pin) Object.assign(address, pin);
+    body.subject = { kind: 'property_address', provider: 'mls', address };
+    if ($('pid').value.trim()) body.binding = { propertyId: $('pid').value.trim() };
+  }
+  $('hire').disabled = true; $('hire').textContent = 'Hiring…';
+  const r = await api('/api/assign', body).catch((e) => ({ error: e.message }));
+  $('hire').disabled = false; $('hire').textContent = 'Hire watch';
+  out.hidden = false;
+  if (r.body?.status === 'accepted') { out.className = 'note ok'; out.textContent = `Accepted as ${r.body.contractId}. Its first run starts within two minutes, or press Run now.`; $('cid').value = ''; }
+  else { out.className = 'note bad'; out.textContent = `Rejected: ${r.body?.reason ?? r.body?.error ?? r.error ?? 'HTTP ' + r.status}`; }
+  refresh();
+});
+
+// ---------- map ----------
+const map = L.map('map', { zoomControl: true }).setView([centre.lat, centre.lng], 15);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, className: 'tiles', attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' }).addTo(map);
+const layers = { listings: L.layerGroup().addTo(map), watches: L.layerGroup().addTo(map), preview: L.layerGroup().addTo(map) };
+// Keep the map sized (and the watch centred) when the window or layout changes width.
+new ResizeObserver(() => { const c = map.getCenter(); map.invalidateSize({ pan: false }); map.setView(c, map.getZoom(), { animate: false }); }).observe($('map'));
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+map.on('click', (e) => {
+  if (kind === 'neighbourhood') { centre.lat = +e.latlng.lat.toFixed(6); centre.lng = +e.latlng.lng.toFixed(6); syncCentre(); }
+  else { pin = { lat: +e.latlng.lat.toFixed(6), lng: +e.latlng.lng.toFixed(6) }; syncPin(); }
+  drawPreview();
+});
+function drawPreview() {
+  layers.preview.clearLayers();
+  // The not-yet-hired watch: a faint dashed outline, so it never reads as an existing watch.
+  if (kind === 'neighbourhood') L.circle([centre.lat, centre.lng], { radius: +$('radius').value, color: css('--muted'), weight: 1.5, dashArray: '4 6', fill: false, interactive: false }).addTo(layers.preview);
+  else if (pin) L.circleMarker([pin.lat, pin.lng], { radius: 10, color: css('--muted'), weight: 1.5, dashArray: '3 4', fill: false, interactive: false }).addTo(layers.preview);
+}
+function popup(l) {
+  return el('div', { class: 'pop' }, el('b', {}, addrLine(l.address) || 'Listing'),
+    el('div', {}, [label(l.propertyType), l.bedrooms != null && `${l.bedrooms} bd`, l.floorAreaSqft && `${num(l.floorAreaSqft)} sq ft`].filter(Boolean).join(' · ')),
+    el('div', {}, `${l.board ?? ''} ${l.mlsNumber ?? ''}`.trim()),
+    el('div', { class: 'p' }, `${money(l.listPrice)}${l.transactionType === 'lease' ? ' / mo (lease, ignored)' : ''} · ${l.listingStatusRaw ?? label(l.listingStatus)}`));
+}
+function drawListings(ls, live) {
+  const key = (live ? 'L' : 'S') + (ls?.length ?? 0) + JSON.stringify(ls?.map((l) => [l.listingKey, l.listPrice, l.listingStatus, l.onMarket]) ?? []);
+  if (key === keys.map) return; keys.map = key;
+  layers.listings.clearLayers();
+  for (const l of ls ?? []) {
+    if (!l.coordinates) continue;
+    const gone = l.onMarket === false || ['sold', 'terminated', 'expired', 'suspended'].includes(l.listingStatus);
+    const col = l.transactionType === 'lease' ? css('--faint') : gone ? css('--red') : l.listingStatus === 'conditional' ? css('--amber') : css('--accent');
+    L.circleMarker([l.coordinates.lat, l.coordinates.lng], { radius: 5.5, color: css('--card'), weight: 1.5, fillColor: col, fillOpacity: l.onMarket === false ? 0.35 : 0.92 })
+      .bindPopup(() => popup(l), { closeButton: false }).addTo(layers.listings);
+  }
+  $('legend').replaceChildren(
+    el('span', {}, el('i', { style: `background:${css('--accent')}` }), 'For sale'),
+    el('span', {}, el('i', { style: `background:${css('--amber')}` }), 'Conditional'),
+    ...(live ? [] : [el('span', {}, el('i', { style: `background:${css('--red')}` }), 'Sold / off market'), el('span', {}, el('i', { style: `background:${css('--faint')}` }), 'Lease (ignored)')]),
+    el('span', {}, el('i', { class: 'ring' }), 'A watch'),
+    el('span', {}, el('i', { class: 'ring next' }), 'Next watch (not hired)'),
+    el('span', { style: 'margin-left:auto' }, live ? 'Every real listing the generator has read · click a dot' : 'Made-up listings · click a dot'));
+}
+function drawWatches() {
+  layers.watches.clearLayers();
+  for (const w of S.watches) {
+    const s = w.subject; const c = w.status === 'active' ? css('--accent') : css('--faint');
+    if (s.kind === 'neighbourhood') L.circle([s.centre.lat, s.centre.lng], { radius: s.radiusMeters, color: c, weight: 2, fillOpacity: 0.04, interactive: false }).addTo(layers.watches);
+    else if (s.address.lat != null) L.circleMarker([s.address.lat, s.address.lng], { radius: 12, color: c, weight: 2.5, fill: false, interactive: false }).addTo(layers.watches);
+  }
+}
+
+// ---------- watches ----------
+async function act(id, action) {
+  const r = await api(`/api/${action}`, { contractId: id });
+  replies[id] = `${action} → ${r.status}${r.body?.error ? ' ' + r.body.error : r.body?.status ? ' ' + r.body.status : ''}`;
+  keys.watches = ''; refresh();
+}
+function describe(w) {
+  const s = w.subject;
+  if (s.kind === 'neighbourhood') {
+    const f = s.filters; const bits = [`${s.radiusMeters >= 1000 ? (s.radiusMeters / 1000) + ' km' : s.radiusMeters + ' m'} around ${s.centre.lat.toFixed(4)}, ${s.centre.lng.toFixed(4)}`];
+    if (f?.propertyTypes) bits.push(f.propertyTypes.map(label).join(', '));
+    if (f?.floorArea) bits.push(`${f.floorArea.min ?? 0}–${f.floorArea.max ?? '∞'} ${f.floorArea.unit}`);
+    return bits.join(' · ');
+  }
+  const a = s.address; return `${addrLine(a)}, ${a.city}${w.binding?.propertyId ? ` · bound to ${w.binding.propertyId}` : ''}${a.lat == null ? ' · not located yet' : ''}`;
+}
+function renderWatches() {
+  const key = JSON.stringify(S.watches) + JSON.stringify(replies) + Math.floor(Date.now() / 60000);
+  if (key === keys.watches) return; keys.watches = key;
+  if (!S.watches.length) { $('watches').replaceChildren(el('p', { class: 'empty' }, 'No watches yet. Hire one above.')); return; }
+  $('watches').replaceChildren(...S.watches.map((w) => {
+    const st = w.status; const run = w.run; const busy = w.scrapeRunning || run?.phase === 'reading' || run?.phase === 'sending';
+    const s = run?.stats;
+    const progress = busy ? el('div', { class: 'progress' }, el('span', { class: 'spin' }), run?.phase === 'sending' || run?.sentThisRun ? `Sending signals… ${run.sentThisRun} accepted so far` : 'Reading realtor.ca…') : null;
+    const stats = s ? el('div', { class: 'stats' },
+      el('div', {}, el('b', {}, num(s.seen)), el('span', {}, 'listings read')),
+      el('div', {}, el('b', {}, num(s.inSet)), el('span', {}, w.subject.kind === 'neighbourhood' ? 'in the area' : 'at the address')),
+      el('div', {}, el('b', {}, num(s.submitted)), el('span', {}, 'sent last run')),
+      el('div', {}, el('b', {}, num(w.signals)), el('span', {}, 'sent in total'))) : null;
+    const foot = busy ? [w.lastSuccessAt ? `Last run ${rel(w.lastSuccessAt)}` : 'First run'] : [
+      w.lastSuccessAt ? `Last run ${rel(w.lastSuccessAt)}` : 'Not run yet',
+      st === 'active' && w.nextDueAt ? `next ${rel(w.nextDueAt)}` : null,
+      w.firstRunCompleted ? null : 'first run pending',
+      s?.leasesDropped ? `${s.leasesDropped} lease${s.leasesDropped === 1 ? '' : 's'} ignored` : null,
+      w.ambiguousAddress ? 'several units at this address' : null,
+    ].filter(Boolean);
+    const warns = [w.credentialRejected && 'Worthington rejected this credential', w.lastFailureReason && `Last failure: ${w.lastFailureReason}`].filter(Boolean);
+    return el('div', { class: 'watch' },
+      el('div', { class: 'wt' }, el('span', { class: 'id' }, w.contractId), el('span', { class: `badge ${st}` }, st)),
+      el('div', { class: 'wd' }, `${w.subject.kind === 'neighbourhood' ? 'Neighbourhood' : 'Address'} · ${describe(w)}`),
+      progress, stats,
+      el('div', { class: 'wf' }, ...foot.map((f) => el('span', {}, f)), ...warns.map((f) => el('span', { class: 'warn' }, f))),
+      el('div', { class: 'acts' },
+        el('button', { class: 'btn go', type: 'button', onclick: () => act(w.contractId, 'scrape'), disabled: st !== 'active' || busy }, busy ? 'Running…' : 'Run now'),
+        st === 'paused' ? el('button', { class: 'btn', type: 'button', onclick: () => act(w.contractId, 'resume') }, 'Resume')
+          : el('button', { class: 'btn', type: 'button', onclick: () => act(w.contractId, 'pause'), disabled: st !== 'active' }, 'Pause'),
+        el('button', { class: 'linkbtn danger', type: 'button', onclick: () => { if (confirm(`Revoke ${w.contractId}? The watch and its saved listings are deleted.`)) act(w.contractId, 'revoke'); } }, 'Revoke')),
+      replies[w.contractId] ? el('div', { class: 'reply' }, replies[w.contractId]) : null);
+  }));
+}
+
+// ---------- made-up listings editor ----------
+function renderRows() {
+  if (!S.listings || dirty) return;
+  const key = JSON.stringify(S.listings); if (key === keys.rows) return; keys.rows = key;
+  sampleRows = structuredClone(S.listings);
+  $('rows').replaceChildren(...sampleRows.map((l) => {
+    const touch = (e) => { dirty = true; $('save').disabled = false; e.target.closest('tr').style.boxShadow = `inset 3px 0 ${css('--amber')}`; drawListings(sampleRows, false); };
+    return el('tr', { style: l.onMarket ? '' : 'opacity:.5' },
+      el('td', { style: 'padding-left:18px' }, el('div', { style: 'font-weight:500' }, addrLine(l.address)), el('div', { style: `font-size:11.5px;color:${css('--muted')}` }, `${l.board.replace('Sample ', '')} ${l.mlsNumber} · ${label(l.propertyType)}${l.transactionType === 'lease' ? ' · lease' : ''}`)),
+      el('td', {}, el('input', { type: 'number', value: l.listPrice, step: 1000, style: 'width:104px;height:30px', 'aria-label': 'Price', oninput: (e) => { l.listPrice = Number(e.target.value); touch(e); } })),
+      el('td', {}, el('select', { style: 'height:30px;border:1px solid var(--rule-strong);border-radius:6px;background:var(--paper)', 'aria-label': 'Status', onchange: (e) => { l.listingStatus = e.target.value; l.listingStatusRaw = RAW[e.target.value]; touch(e); } }, ...STATUSES.map((s) => el('option', { value: s, selected: s === l.listingStatus }, s)))),
+      el('td', { style: 'padding-right:18px' }, el('label', { style: 'display:flex;gap:4px;align-items:center;font-size:12px' }, el('input', { type: 'checkbox', checked: l.onMarket, onchange: (e) => { l.onMarket = e.target.checked; e.target.closest('tr').style.opacity = l.onMarket ? '' : '.5'; touch(e); } }), 'listed')));
+  }));
+}
+$('save').addEventListener('click', async () => { await api('/api/listings', { listings: sampleRows }); dirty = false; keys.rows = ''; $('save').disabled = true; toast('Saved. Press Run now on a watch to see what it reports.'); refresh(); });
+$('revert').addEventListener('click', async () => { await api('/api/listings/reset'); dirty = false; keys.rows = ''; $('save').disabled = true; toast('Original listings restored.'); refresh(); });
+
+// ---------- feed ----------
+const kindOf = (f) => (f.status === 201 ? f.envelope.eventType : f.status === 200 ? 'duplicate' : 'error');
+function renderFilters() {
+  const counts = {}; for (const f of S.feed) { const k = kindOf(f); counts[k] = (counts[k] ?? 0) + 1; }
+  const watchSel = $('fwatch')?.value ?? '';
+  const key = JSON.stringify(counts) + evFilter + JSON.stringify(S.watches.map((w) => w.contractId)); if (key === keys.fbar) return; keys.fbar = key;
+  const chip = (k, text) => el('button', { class: 'fchip', type: 'button', 'aria-pressed': evFilter === k, onclick: () => { evFilter = k; keys.fbar = ''; keys.feed = ''; renderFilters(); renderFeed(); } }, text, el('b', {}, k ? counts[k] ?? 0 : S.feed.length));
+  const order = [...EVENTS.filter((e) => counts[e]), ...['duplicate', 'error'].filter((e) => counts[e])];
+  const sel = el('select', { id: 'fwatch', 'aria-label': 'Filter by watch', onchange: () => { keys.feed = ''; renderFeed(); } }, el('option', { value: '' }, 'All watches'), ...S.watches.map((w) => el('option', { value: w.contractId }, w.contractId)));
+  sel.value = watchSel;
+  $('fbar').replaceChildren(chip('', 'All'), ...order.map((k) => chip(k, EV[k]?.[0] ?? (k === 'error' ? 'Errors' : 'Duplicates'))), sel);
+}
+function detail(f) {
+  if (f.status !== 201) return el('div', { class: 'detail' }, el('div', {}, el('h4', {}, 'Worthington answered'), el('dl', { class: 'kv' }, el('dt', {}, 'HTTP'), el('dd', {}, f.status), el('dt', {}, 'Body'), el('dd', {}, JSON.stringify(f.body)), el('dt', {}, 'sourceId'), el('dd', { style: 'word-break:break-all' }, f.sourceId ?? '—'))),
+    el('div', {}, el('h4', {}, 'What the generator does'), el('p', { style: 'margin:0;font-size:12.5px;color:var(--muted)' }, f.status === 503 ? 'Retries the same signal (same sourceId) after 1, 5 and 15 seconds, then again on the next run. Nothing is lost or sent twice.' : f.status === 401 ? 'Stops submitting for this watch and marks the credential as rejected until Worthington reassigns or revokes it.' : f.status === 200 ? 'Treats it as done: Worthington already had this exact signal.' : 'Does not retry a 400/422; the change stays on the last good snapshot.')));
+  const e = f.envelope; const l = e.listing ?? {};
+  const facts = [['Address', addrLine(l.address) || '—'], ['Price', money(l.listPrice)], ['Status', l.listingStatusRaw ?? label(l.listingStatus)], ['Type', [label(l.propertyType), l.bedrooms != null && `${l.bedrooms} bd`, l.bathrooms != null && `${l.bathrooms} ba`, l.floorAreaSqft && `${num(l.floorAreaSqft)} sq ft`].filter(Boolean).join(' · ') || '—'],
+    ['Listing', `${l.board ?? '—'} ${l.mlsNumber ?? ''}`.trim()], ['Agent', [l.listingAgent?.name, l.listingAgent?.brokerageName].filter(Boolean).join(', ') || '—']];
+  if (l.listingKeys) facts.push(['Listings here', l.listingKeys.length]);
+  const meta = [['Watch', f.request.contractId], ['Priority', e.priority], ['Observed', new Date(e.observedAt).toLocaleString()], ['sourceId', f.request.sourceId], ['Binding', JSON.stringify({ contactId: f.request.content.contactId, propertyId: f.request.content.propertyId, opportunityId: f.request.content.opportunityId })]];
+  if (e.leftReason) meta.splice(1, 0, ['Left because', label(e.leftReason)]);
+  if (e.previousListingKey) meta.splice(1, 0, ['Previous listing', e.previousListingKey]);
+  if (e.relatedListings?.length) facts.push(['Related', `${e.relatedListings.length} listing(s) at this address`]);
+  return el('div', { class: 'detail' },
+    el('div', {}, el('h4', {}, 'Listing'), el('dl', { class: 'kv' }, ...facts.flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, v)]))),
+    el('div', {},
+      e.diff?.length ? el('div', { style: 'margin-bottom:12px' }, el('h4', {}, 'What changed'), el('table', { class: 'diff' }, el('tbody', {}, ...e.diff.map((d) => el('tr', {}, el('td', {}, d.path), el('td', { class: 'from' }, fmt(d.path, d.from)), el('td', {}, '→'), el('td', { class: 'to' }, fmt(d.path, d.to))))))) : null,
+      el('h4', {}, 'Signal'), el('dl', { class: 'kv' }, ...meta.flatMap(([k, v]) => [el('dt', {}, k), el('dd', { style: 'word-break:break-all' }, v)]))),
+    el('details', {}, el('summary', {}, 'Raw request and content.body'), el('pre', {}, JSON.stringify({ request: { ...f.request, content: { ...f.request.content, body: '⟨JSON string of the envelope below⟩' } }, 'content.body': e }, null, 2))));
+}
+function fmt(path, v) { if (v == null) return '—'; if (/Price/.test(path)) return money(v); if (typeof v === 'object') return JSON.stringify(v); if (typeof v === 'string' && v.length > 60) return v.slice(0, 57) + '…'; return label(v); }
+function renderFeed() {
+  const watch = $('fwatch')?.value ?? '';
+  const items = S.feed.map((f, i) => ({ ...f, i })).filter((f) => (!watch || (f.request?.contractId ?? f.contractId) === watch) && (!evFilter || kindOf(f) === evFilter)).reverse();
+  const key = `${watch}|${evFilter}|${showAll}|${S.feed.length}|${[...open].join()}`; if (key === keys.feed) return; keys.feed = key;
+  if (!items.length) { $('feed').replaceChildren(el('p', { class: 'empty' }, S.feed.length ? 'Nothing matches this filter.' : 'Signals appear here when a watch runs.')); return; }
+  const shown = showAll ? items : items.slice(0, 60);
+  const rows = shown.map((f) => {
+    const ok = f.status === 201; const k = kindOf(f); const [txt, tone] = EV[k] ?? (k === 'duplicate' ? ['Duplicate', 'n'] : [`HTTP ${f.status}`, 'r']);
+    const title = ok ? f.request.subject.replace(/^.*? — /, (m) => m) : `${f.subject ?? ''}${f.body?.error ? ' — ' + f.body.error : ''}`;
+    const isOpen = open.has(f.i);
+    return el('div', { class: 'sig' },
+      el('button', { type: 'button', 'aria-expanded': isOpen, onclick: () => { isOpen ? open.delete(f.i) : open.add(f.i); keys.feed = ''; renderFeed(); } },
+        el('span', { class: 'time' }, clock(f.at)), el('span', { class: `ev ${tone}` }, txt), el('span', { class: 'title' }, title),
+        el('span', { class: 'tags' }, ok && f.envelope.priority === 'low' ? el('span', { class: 'tag low' }, 'low priority') : null,
+          ok && f.envelope.listing?.board ? el('span', { class: 'tag', title: f.envelope.listing.board }, boardShort(f.envelope.listing.board)) : null,
+          el('span', { class: 'tag' }, f.request?.contractId ?? f.contractId ?? '')),
+        el('span', { class: 'chev', 'aria-hidden': 'true' }, '›')),
+      isOpen ? detail(f) : null);
+  });
+  if (items.length > shown.length) rows.push(el('button', { class: 'btn more-feed', type: 'button', onclick: () => { showAll = true; keys.feed = ''; renderFeed(); } }, `Show all ${items.length}`));
+  $('feed').replaceChildren(...rows);
+}
+
+// ---------- header ----------
+$('wmode').addEventListener('change', async (e) => { await api('/api/worthington', { mode: e.target.value }); toast(e.target.value === 'normal' ? 'Worthington accepts signals again.' : e.target.value === 'unavailable' ? 'Worthington now answers 503. The generator retries and keeps changes pending.' : 'Worthington now answers 401. The generator stops submitting for that watch.'); });
+async function doReset(live) { $('gstate').textContent = 'Restarting…'; await api('/api/reset', { live }); dirty = false; open.clear(); evFilter = ''; showAll = false; for (const k of Object.keys(keys)) keys[k] = ''; for (const k of Object.keys(replies)) delete replies[k]; refresh(); }
+$('source').addEventListener('change', (e) => {
+  const live = e.target.value === 'live';
+  if (!confirm(`Switch to ${live ? 'live realtor.ca listings (each run uses Apify credit)' : 'made-up listings you can edit (free)'}? Watches and signals are cleared.`)) { e.target.value = live ? 'sample' : 'live'; return; }
+  doReset(live);
+});
+$('reset').addEventListener('click', () => { if (confirm('Clear all watches, signals and edits?')) doReset($('source').value === 'live'); });
+
+function renderLogs() {
+  const box = $('logs'); const atEnd = box.scrollTop + box.clientHeight >= box.scrollHeight - 4;
+  box.replaceChildren(...S.logs.map((l) => { const { at, level, msg, ...rest } = l; return el('div', { class: level }, `${clock(at)}  ${msg}${Object.keys(rest).length ? '  ' + JSON.stringify(rest) : ''}`); }));
+  if (atEnd) box.scrollTop = box.scrollHeight;
+}
+
+async function refresh() {
+  try { S = await (await fetch('/api/state')).json(); } catch { $('gdot').className = 'dot off'; $('gstate').textContent = 'Playground server is not running'; return; }
+  const g = S.generator;
+  $('gdot').className = `dot ${g.healthy ? 'on' : 'off'}`;
+  $('gstate').textContent = g.healthy ? (g.live ? 'Running on live realtor.ca' : 'Running on made-up listings') : g.exited != null ? 'Generator stopped. See the log.' : 'Starting…';
+  $('source').value = g.live ? 'live' : 'sample'; $('wmode').value = S.worthingtonMode;
+  $('liveCard').hidden = !g.live; $('listCard').hidden = g.live;
+  if (g.live) $('liveCache').textContent = S.liveInfo?.cacheMinutes ?? 10;
+  $('addrHint').textContent = g.live ? 'Typed addresses are looked up on OpenStreetMap. If one is not found, click the house on the map.' : 'Made-up listings match by address, e.g. 123 Main St W, Hamilton, ON.';
+  const accepted = S.feed.filter((f) => f.status === 201).length;
+  $('sRead').textContent = num(g.live ? S.liveListings?.length ?? 0 : (S.listings ?? []).filter((l) => l.onMarket).length);
+  $('sReadLbl').textContent = g.live ? 'real listings read' : 'made-up listings on market';
+  $('sWatches').textContent = S.watches.filter((w) => w.status === 'active').length;
+  $('sSent').textContent = num(accepted);
+  $('sErr').textContent = num(S.feed.length - accepted); $('sErrBox').className = S.feed.length - accepted ? 'bad' : '';
+  renderWatches(); renderRows(); renderFilters(); renderFeed(); renderLogs(); drawWatches();
+  if (!dirty) drawListings(g.live ? S.liveListings : S.listings, g.live);
+}
+syncRadius(); syncCentre(); syncPin(); refresh(); setInterval(refresh, 1500);
+</script>
+</body>
+</html>
