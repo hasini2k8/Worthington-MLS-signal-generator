@@ -1,0 +1,24 @@
+{
+  "name": "mls-generator",
+  "version": "0.1.0",
+  "description": "Pulls Canadian (Realtor.ca) and US listing + sold data from Apify scrapers, normalizes it into one MLS-style schema, and generates listing sheets, comps and exports.",
+  "type": "module",
+  "bin": { "mls": "./src/cli.js" },
+  "scripts": {
+    "mls": "node src/cli.js",
+    "demo": "node src/cli.js import samples/realtor-ca-sample.json --source ca && node src/cli.js import samples/us-sample.json --source us && node src/cli.js sheets && node src/cli.js export --format csv",
+    "test": "node --test test/",
+    "generator": "node src/signal/index.js",
+    "doctor": "node scripts/doctor.js",
+    "playground": "node scripts/playground.js 4300",
+    "e2e": "node scripts/e2e.js",
+    "stub:signals": "node scripts/stub-signals.js 8790",
+    "probe:realtor-ca": "node scripts/probe-realtor-ca.js",
+    "video:server": "node scripts/video-server.js 4180",
+    "deploy:preview": "node src/cli.js sheets && npx vercel@latest deploy output/sheets --yes",
+    "deploy:prod": "node src/cli.js sheets && npx vercel@latest deploy output/sheets --prod --yes"
+  },
+  "engines": { "node": ">=22.13" },
+  "license": "UNLICENSED",
+  "private": true
+}

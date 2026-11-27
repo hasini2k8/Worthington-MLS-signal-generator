@@ -1,0 +1,11 @@
+# Secrets: the Apify token and any generator secrets live here
+.env
+# Scraped data, generator state (watches.json holds contract credentials), playground state
+data/
+# Generated listing sheets, exports, rendered video
+output/
+node_modules/
+# Local editor / preview settings (machine-specific paths)
+.claude/
+*.tmp
+.DS_Store
