@@ -140,6 +140,7 @@ node src/cli.js sheets --country CA --status Active
 | `list`, `stats` | Lets you inspect what is stored |
 | `comps <mls#\|uid>` | Finds sold comps within `--radius` km (default 2) and `--months` (default 12), with ±1 bed and ±25% sqft. Prints the median, $/sqft and an indicated value |
 | `sheets` | Writes one HTML listing sheet per listing (photos, facts, description, comps, history, agent) plus a searchable `index.html`. The sheets are print-friendly |
+| `site [--from-raw data/raw] [--out output/site]` | Data-driven site for large sets (100,000+ listings): front page with United States / Canada tabs, one map-first page per state or province (filters, map and an in-view list, rendered from `data/<state>.json`), and one `listing.html?s=<state>&id=<uid>` page with comps. Stays under Vercel Hobby's 15,000-file / 100 MB upload caps; descriptions are dropped if the build exceeds `SITE_MAX_MB` (95). `--from-raw` builds from saved scrape files instead of the database |
 | `export --format csv\|json` | Exports the unified schema. The CSV has a BOM so Excel opens it cleanly |
 
 Filters for `list`, `sheets` and `export`: `--country --status --city --source --min-price --max-price --min-beds --limit`.
@@ -180,6 +181,7 @@ No official MLS API is open to us without a broker or board agreement, so for no
 
 - One-time setup: install Python 3.10+, then run `pip install -U homeharvest`.
 - The `us-sold` and `us-for-sale` jobs in `config/sources.json` use it (`"runner": "homeharvest"`). `node src/cli.js scrape us-sold` calls `scripts/homeharvest_fetch.py` and imports the result.
+- **Every state:** `us-all-sold` and `us-all-for-sale` run once per market in `config/us-markets.json` (the largest city in each state plus Washington, DC), pausing `HOMEHARVEST_PAUSE_MS` (default 3 s) between markets. Each market is stored as it arrives; a failed market is reported and skipped, so re-run to fill gaps. With several states in the database, `sheets` writes `index.html` as a list of states, one `state-xx.html` register per state, and links each sheet back to its state.
 - `pastDays` limits sold results to recent sales. Location can be a city ("Austin, TX"), a ZIP or an address.
 - Caveats: it covers Realtor.com only, and because it reads the live site it can break or get rate-limited if Realtor.com changes. Keep runs to modest volumes.
 
