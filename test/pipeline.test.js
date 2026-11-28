@@ -184,3 +184,30 @@ test('compact site encoding round-trips links and repeated names exactly', async
   assert.deepEqual(dicts.city, ['Austin', 'Round Rock']);
   assert.deepEqual(rows.map((r) => [dicts.city[r[at.city]], dicts.brok[r[at.brok]]]), [['Austin', 'Cedar Realty'], ['Austin', 'Oak Realty'], ['Round Rock', 'Cedar Realty']]);
 });
+
+test('site pages: every inline script parses, and the front page has search + saved homes', async () => {
+  const { buildSite } = await import('../src/generate/site.js');
+  const { mkdtempSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const out = mkdtempSync(join(tmpdir(), 'mls-site-'));
+  buildSite([...us.map(mapUs), ...ca.map(mapRealtorCa)], out);
+  let scripts = 0;
+  for (const f of ['index.html', 'state-tx.html', 'state-ca-on.html', 'listing.html']) {
+    const html = readFileSync(join(out, f), 'utf8');
+    for (const m of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
+      assert.doesNotThrow(() => new Function(m[1]), `script in ${f} must parse`);
+      scripts++;
+    }
+  }
+  assert.ok(scripts >= 4);
+  const index = readFileSync(join(out, 'index.html'), 'utf8');
+  assert.match(index, /id="gq"/, 'front-page search box');
+  assert.match(index, /id="savedbox"/, 'saved homes section');
+  const places = JSON.parse(readFileSync(join(out, 'data', 'places.json'), 'utf8'));
+  assert.ok(places.some(([n, s, st, c, k]) => n === 'Austin' && s === 'tx' && st === 'TX' && c > 0 && k === 'c'), 'city entry');
+  assert.ok(places.some(([n, s, , , k]) => /^\d{5}$/.test(n) && s === 'tx' && k === 'z'), 'ZIP entry');
+  assert.ok(places.some(([n, s, , , k]) => /^[A-Z]\d[A-Z]$/.test(n) && s === 'ca-on' && k === 'z'), 'Canadian postal area');
+  const state = readFileSync(join(out, 'state-tx.html'), 'utf8');
+  for (const id of ['size', 'built', 'new']) assert.match(state, new RegExp(`id="${id}"`), `${id} filter`);
+});

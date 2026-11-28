@@ -96,6 +96,12 @@ const hidden=o=>o.st==='S'&&o.sp==null&&o.lp!=null;
 const ppsf=o=>price(o)&&o.sqft?price(o)/o.sqft:null;
 const link=(s,o)=>'listing.html?s='+encodeURIComponent(s)+'&id='+encodeURIComponent(o.uid);
 const km=(a,b)=>{const R=6371,t=x=>x*Math.PI/180,dl=t(b.lat-a.lat),dn=t(b.lng-a.lng),h=Math.sin(dl/2)**2+Math.cos(t(a.lat))*Math.cos(t(b.lat))*Math.sin(dn/2)**2;return 2*R*Math.asin(Math.sqrt(h))};
+// Saved homes live in this browser only (localStorage); every read and write is guarded.
+const SAVE_KEY='mls-saved-v1';
+function loadSaved(){try{const v=JSON.parse(localStorage.getItem(SAVE_KEY)||'{}');return v&&typeof v==='object'?v:{}}catch(e){return {}}}
+function storeSaved(m){try{localStorage.setItem(SAVE_KEY,JSON.stringify(m))}catch(e){}}
+function toggleSave(s,o){const m=loadSaved();if(m[o.uid])delete m[o.uid];else m[o.uid]={s,uid:o.uid,addr:o.addr,city:o.city,zip:o.zip,price:price(o),st:o.st,photo:o.photo,cur:CUR,at:Date.now()};storeSaved(m);return !!m[o.uid]}
+const heart=(o,on)=>'<span class="heart'+(on?' on':'')+'" role="button" tabindex="0" data-save="'+esc(o.uid)+'" aria-pressed="'+!!on+'" aria-label="'+(on?'Remove from saved':'Save this home')+'" title="'+(on?'Saved':'Save')+'">'+(on?'\u2665':'\u2661')+'</span>';
 const median=xs=>{const s=xs.filter(x=>x!=null&&isFinite(x)).sort((a,b)=>a-b);if(!s.length)return null;const m=s.length>>1;return s.length%2?s[m]:(s[m-1]+s[m])/2};
 async function loadState(s){const r=await fetch('data/'+encodeURIComponent(s)+'.json');if(!r.ok)throw new Error('HTTP '+r.status);const d=await r.json();CUR=d.country==='CA'?'CAD':'USD';
   // undo the compact encoding: links rebuilt from urlBook, names looked up in dicts
@@ -132,6 +138,10 @@ const EXPLORE_CSS = `
 .mpop img,.mpop .ph{width:96px;height:72px;object-fit:cover;background:var(--rule);display:block}
 .mpop b{display:block;font-size:15px}.mpop span{display:block;font-size:12.5px;color:var(--muted)}.mpop em{font-style:normal;font-size:12.5px;text-decoration:underline;color:var(--accent);display:block;margin-top:4px}
 .vswitch{display:none}
+.heart{display:inline-grid;place-items:center;width:30px;height:30px;margin-left:6px;border-radius:50%;font-size:18px;line-height:1;color:var(--muted);cursor:pointer;vertical-align:middle;user-select:none}
+.heart:hover,.heart:focus-visible{background:color-mix(in srgb,var(--accent) 12%,transparent);color:var(--accent);outline:none}
+.heart.on{color:var(--sold)}
+.xlist .row .p{display:flex;align-items:center;justify-content:flex-end}
 @media (max-width:900px){
   .xbar{position:static}.explore{display:block}.vswitch{display:flex}
   .xmap{position:relative;top:0;height:62vh;min-height:360px}
@@ -153,6 +163,9 @@ function statePage(group, stats) {
       <select id="baths" aria-label="Bathrooms"><option value="">Any baths</option>${[1, 2, 3, 4].map((b) => `<option value="${b}">${b}+ baths</option>`).join('')}</select>
       <select id="price" aria-label="Price"><option value="">Any price</option><option value="0-300000">Under $300k</option><option value="300000-500000">$300k–$500k</option><option value="500000-750000">$500k–$750k</option><option value="750000-1000000">$750k–$1M</option><option value="1000000-2000000">$1M–$2M</option><option value="2000000-">$2M+</option></select>
       <select id="type" aria-label="Property type"><option value="">All types</option></select>
+      <select id="size" aria-label="Minimum size"><option value="">Any size</option>${[750, 1000, 1500, 2000, 3000].map((v) => `<option value="${v}">${v.toLocaleString('en-US')}+ sq ft</option>`).join('')}</select>
+      <select id="built" aria-label="Year built"><option value="">Any year built</option><option value="2020-">Built 2020 or later</option><option value="2010-">Built 2010 or later</option><option value="2000-">Built 2000 or later</option><option value="1980-">Built 1980 or later</option><option value="-1950">Built before 1950</option></select>
+      <select id="new" aria-label="Days on market"><option value="">Any time on market</option><option value="7">New this week</option><option value="30">Listed in the last 30 days</option></select>
       <select id="so" aria-label="Sort"><option value="date">Most recent</option><option value="price-asc">Price, low to high</option><option value="price-desc">Price, high to low</option><option value="ppsf-asc">$ / sq ft, low to high</option><option value="sqft-desc">Largest first</option></select>
       <button type="button" class="reset" id="reset" hidden>Clear filters</button>
       <span id="count" aria-live="polite">Loading listings…</span>
@@ -172,7 +185,7 @@ function statePage(group, stats) {
   <p class="fine">Compiled from publicly available listing data. Covers the ${home.area}'s largest market and nearby listings, not the whole ${home.area}. Information is believed reliable but not guaranteed.${stats.hidden ? ' † Some sold properties are in a non-disclosure state; the price shown is the last list price.' : ''} Map © OpenStreetMap contributors. MLS® and REALTOR® are trademarks of CREA and NAR.</p>
   <script>${CLIENT_LIB}
   (async()=>{const $=id=>document.getElementById(id),S=${json(slug)},PAGE=40;let all=[],hits=[],limit=PAGE,status='';
-  const sel=['q','beds','baths','price','type','so'].map($);
+  const sel=['q','beds','baths','price','type','size','built','new','so'].map($);let saved=loadSaved();
   const setBarH=()=>document.documentElement.style.setProperty('--xbar-h',$('xbar').offsetHeight+'px');setBarH();addEventListener('resize',setBarH);
   // ---- map: one canvas layer, so tens of thousands of pins stay fast ----
   const css=getComputedStyle(document.documentElement),cv=k=>css.getPropertyValue(k).trim();
@@ -201,8 +214,10 @@ function statePage(group, stats) {
     const la=g.map(o=>o.lat).sort((x,y)=>x-y),ln=g.map(o=>o.lng).sort((x,y)=>x-y);
     map.fitBounds([[q(la,.08),q(ln,.08)],[q(la,.92),q(ln,.92)]],{padding:[12,12],maxZoom:15})}
   // ---- filters ----
-  function match(o){const t=$('q').value.trim().toLowerCase(),b=$('beds').value,ba=$('baths').value,p=$('price').value,ty=$('type').value;
-    if(status&&o.st!==status)return false;if(b&&!(o.bd>=+b))return false;if(ba&&!(o.ba>=+ba))return false;if(ty&&o.type!==ty)return false;
+  function match(o){const t=$('q').value.trim().toLowerCase(),b=$('beds').value,ba=$('baths').value,p=$('price').value,ty=$('type').value,sz=$('size').value,yb=$('built').value,nw=$('new').value;
+    if(status==='saved'){if(!saved[o.uid])return false}else if(status&&o.st!==status)return false;
+    if(sz&&!(o.sqft>=+sz))return false;if(nw&&!(o.dom!=null&&o.dom<=+nw))return false;
+    if(yb){const[lo,hi]=yb.split('-');if(o.yr==null||(lo&&o.yr<+lo)||(hi&&o.yr>=+hi))return false}if(b&&!(o.bd>=+b))return false;if(ba&&!(o.ba>=+ba))return false;if(ty&&o.type!==ty)return false;
     if(p){const[lo,hi]=p.split('-'),pr=price(o);if(pr==null||pr<+lo||(hi&&pr>=+hi))return false}
     if(t&&!o._t.includes(t))return false;return true}
   function sorter(){const[k,dir='desc']=$('so').value.split('-'),s=dir==='asc'?1:-1;
@@ -211,7 +226,7 @@ function statePage(group, stats) {
   function rowHtml(o){const img=url(o.photo);
     return '<a class="row" data-uid="'+esc(o.uid)+'" href="'+esc(link(S,o))+'">'+(img?'<img src="'+esc(img)+'" alt="" loading="lazy">':'<span class="ph"></span>')
       +'<span class="a"><span class="addr">'+esc(o.addr||'Address withheld')+'</span><span class="city"><span class="status '+CLS[o.st]+'">'+LABEL[o.st]+'</span> · '+esc([o.city,o.zip].filter(Boolean).join(' '))+'</span></span>'
-      +'<span class="p">'+money(price(o))+(hidden(o)?'<sup>†</sup>':'')+'</span><span class="m">'+[o.bd!=null&&num(o.bd)+' bd',o.ba!=null&&num(o.ba)+' ba',o.sqft&&num(o.sqft)+' sq ft',o.type&&esc(o.type)].filter(Boolean).join(' · ')+'</span></a>'}
+      +'<span class="p">'+money(price(o))+(hidden(o)?'<sup>†</sup>':'')+heart(o,saved[o.uid])+'</span><span class="m">'+[o.bd!=null&&num(o.bd)+' bd',o.ba!=null&&num(o.ba)+' ba',o.sqft&&num(o.sqft)+' sq ft',o.type&&esc(o.type)].filter(Boolean).join(' · ')+'</span></a>'}
   function renderList(keep){if(!keep)limit=PAGE;
     const b=map&&$('bound').checked?map.getBounds():null,vis=b?hits.filter(o=>geo(o)&&b.contains([o.lat,o.lng])):hits;
     $('g').innerHTML=vis.slice(0,limit).map(rowHtml).join('');$('none').style.display=vis.length?'none':'block';
@@ -226,12 +241,17 @@ function statePage(group, stats) {
   // ---- load ----
   try{const d=await loadState(S);all=d.rows.map(r=>{const o=obj(r);o._t=[o.addr,o.city,o.zip,o.mls,o.type].filter(Boolean).join(' ').toLowerCase();return o})}
   catch(e){$('count').textContent='Could not load listings ('+e.message+').';return}
-  const counts=all.reduce((m,o)=>(m[o.st]=(m[o.st]||0)+1,m),{});
-  $('tabs').innerHTML=[['','All',all.length],...['A','P','S','R'].filter(s=>counts[s]).map(s=>[s,LABEL[s],counts[s]])].map(([v,l,c])=>'<button type="button" data-st="'+v+'" aria-pressed="false">'+l+'<i>'+num(c)+'</i></button>').join('');
+  const counts=all.reduce((m,o)=>(m[o.st]=(m[o.st]||0)+1,m),{}),byId=new Map(all.map(o=>[o.uid,o]));
+  const drawTabs=()=>{const ns=all.filter(o=>saved[o.uid]).length;
+    $('tabs').innerHTML=[['','All',all.length],...['A','P','S','R'].filter(s=>counts[s]).map(s=>[s,LABEL[s],counts[s]]),...(ns||status==='saved'?[['saved','\u2665 Saved',ns]]:[])].map(([v,l,c])=>'<button type="button" data-st="'+v+'" aria-pressed="'+(v===status)+'">'+l+'<i>'+num(c)+'</i></button>').join('')};drawTabs();
+  // hearts: save or unsave without opening the listing
+  const onHeart=e=>{const hb=e.target.closest('.heart');if(!hb)return false;e.preventDefault();e.stopPropagation();const o=byId.get(hb.dataset.save);if(!o)return true;
+    const on=toggleSave(S,o);saved=loadSaved();hb.outerHTML=heart(o,on);drawTabs();if(status==='saved')apply(false);return true};
+  $('g').addEventListener('click',onHeart,true);$('g').addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.closest('.heart'))onHeart(e)},true);
   [...new Set(all.map(o=>o.type).filter(Boolean))].sort().forEach(t=>{const op=document.createElement('option');op.textContent=t;$('type').appendChild(op)});
   // Opens on live (for-sale) listings; ?status= (empty for all) overrides.
-  const q=new URLSearchParams(location.search);sel.forEach(e=>{if(q.has(e.id))e.value=q.get(e.id)});status=q.has('status')?q.get('status'):'A';if(status&&!counts[status])status='';
-  const setTab=()=>document.querySelectorAll('[data-st]').forEach(x=>x.setAttribute('aria-pressed',x.dataset.st===status));setTab();
+  const q=new URLSearchParams(location.search);sel.forEach(e=>{if(q.has(e.id))e.value=q.get(e.id)});status=q.has('status')?q.get('status'):'A';if(status&&status!=='saved'&&!counts[status])status='';
+  const setTab=()=>drawTabs();setTab();
   $('tabs').addEventListener('click',e=>{const b=e.target.closest('[data-st]');if(!b)return;status=b.dataset.st;setTab();apply(false)});
   let tm;sel.forEach(e=>e.addEventListener('input',()=>{clearTimeout(tm);tm=setTimeout(()=>apply(e.id==='q'&&e.value.trim().length>1),e.id==='q'?300:0)}));
   $('more').addEventListener('click',()=>{limit+=PAGE;renderList(true)});
@@ -251,6 +271,12 @@ function statePage(group, stats) {
   apply(false);fitTo(hits.length?hits:all);renderList()})();</script>`;
   return pageShell(`${group.name} listings`, body, `${group.listings.length} property listings in ${group.name}`, LEAFLET_CSS + LEAFLET_JS + CLUSTER_ASSETS);
 }
+
+const LISTING_CSS = `
+.savebtn{margin-left:14px;font-size:13px;padding:4px 12px}.savebtn.on{color:var(--sold);border-color:var(--sold)}
+.calc{display:flex;flex-wrap:wrap;gap:14px 22px;margin:4px 0 14px}.calc label{display:flex;flex-direction:column;gap:5px;font-size:12.5px;color:var(--muted)}
+.calc span{display:flex;align-items:center;gap:6px;color:var(--ink)}.calc input,.calc select{font:inherit;font-size:14px;color:var(--ink);background:var(--field);border:1px solid var(--rule);border-radius:2px;padding:6px 8px;width:90px}.calc select{width:auto}
+`;
 
 function listingPage() {
   const body = `${masthead('<a class="noprint" id="back" href="index.html">← All states</a>')}
@@ -277,21 +303,32 @@ function listingPage() {
     +comps.map(c=>'<tr><td><a href="'+esc(link(S,c))+'">'+esc(c.addr||c.uid)+'</a></td><td class="r">'+money(price(c))+(hidden(c)?'<sup>†</sup>':'')+'</td><td>'+fdate(c.sd)+'</td><td class="r">'+num(c.bd)+' / '+num(c.ba)+'</td><td class="r">'+num(c.sqft)+'</td><td class="r">'+c._d.toFixed(1)+' km</td></tr>').join('')
     +'</tbody></table></div><p class="fine" style="margin-top:12px;padding:0;border:0">Indicated value is median $/sq ft × interior area and is not an appraisal.</p></section>':'';
   const img=url(o.photo),src=url(o.url);
+  // Monthly cost estimate for homes for sale: an example rate the reader can change, not a quote.
+  const buyable=(o.st==='A'||o.st==='P')&&o.lp>0;
+  const costHtml=buyable?'<section class="noprint"><h2>Monthly cost estimate</h2><div class="calc"><label>Down payment<span><input id="dp" type="number" min="0" max="100" step="1" value="20"> %</span></label><label>Interest rate<span><input id="ir" type="number" min="0" max="25" step="0.05" value="'+(CUR==='CAD'?'4.75':'6.5')+'"> %</span></label><label>Term<span><select id="tm"><option value="30">30 years</option><option value="25"'+(CUR==='CAD'?' selected':'')+'>25 years</option><option value="20">20 years</option><option value="15">15 years</option></select></span></label></div><div class="figures" id="costs"></div><p class="fine" style="margin-top:10px;padding:0;border:0">Example rate; check current rates with a lender. Excludes insurance'+(o.tax?'':' and property tax (not listed)')+'.</p></section>':'';
   root.innerHTML='<div class="head"><div><div class="eyebrow"><span class="status '+CLS[o.st]+'">'+LABEL[o.st]+'</span>'+(o.st==='S'&&o.sd?' '+fdate(o.sd):'')+(o.mls?'<span class="dot">·</span>MLS® '+esc(o.mls):'')+'</div>'
     +'<h1>'+esc(o.addr||'Address withheld')+'</h1><div class="loc">'+esc([o.city,d.code,o.zip].filter(Boolean).join(', '))+'</div></div>'
     +'<div><div class="price">'+money(price(o))+(hidden(o)?'<sup>†</sup>':'')+'</div>'+(hidden(o)?'<span class="was">† Last list price · sale price not disclosed</span>':o.st==='S'&&o.sp&&o.lp&&o.lp!==o.sp?'<span class="was">Listed at '+money(o.lp)+'</span>':'')+'</div>'
-    +'<div class="sum">'+[o.bd!=null&&num(o.bd)+' bd',o.ba!=null&&num(o.ba)+' ba',o.sqft&&num(o.sqft)+' sq ft',o.type&&esc(o.type)].filter(Boolean).join('<span class="dot">·</span>')+'</div></div>'
+    +'<div class="sum">'+[o.bd!=null&&num(o.bd)+' bd',o.ba!=null&&num(o.ba)+' ba',o.sqft&&num(o.sqft)+' sq ft',o.type&&esc(o.type)].filter(Boolean).join('<span class="dot">·</span>')+'<button type="button" class="btn savebtn noprint" id="save"></button></div></div>'
     +(img?'<div class="photos n1"><img src="'+esc(img)+'" alt="Photo of '+esc(o.addr||'the property')+'"></div>':'')
-    +'<div class="cols"><div>'+(o.desc?'<section><h2>Remarks</h2><p class="remarks">'+esc(o.desc)+'</p></section>':'')+compsHtml
+    +'<div class="cols"><div>'+(o.desc?'<section><h2>Remarks</h2><p class="remarks">'+esc(o.desc)+'</p></section>':'')+costHtml+compsHtml
     +(o.lat!=null?'<section class="noprint"><h2>Location</h2><div class="map" id="map" role="img" aria-label="Map"></div></section>':'')+'</div>'
     +'<div><section><h2>Property</h2>'+rows([['Property type',o.type],['Bedrooms',o.bd!=null&&num(o.bd)],['Bathrooms',o.ba!=null&&num(o.ba)],['Interior',o.sqft&&num(o.sqft)+' sq ft'],['Lot',o.lot&&num(o.lot)+' sq ft'],['Year built',o.yr]])+'</section>'
     +'<section><h2>Financial</h2>'+rows([['List price',o.lp&&money(o.lp)],['Sold price',o.sp?money(o.sp):hidden(o)&&'Not disclosed'],['Sold',o.sd&&fdate(o.sd)],['Price per sq ft',pp&&money(pp)],['HOA',o.hoa&&money(o.hoa)+' / mo'],['Property tax',o.tax&&money(o.tax)+' / yr'],['Days on market',o.dom!=null&&num(o.dom)]])+'</section>'
     +(o.agent||o.brok?'<section class="agent"><h2>Presented by</h2>'+(o.agent?'<p class="name">'+esc(o.agent)+'</p>':'')+(o.brok?'<p>'+esc(o.brok)+'</p>':'')+'</section>':'')
     +'<section><h2>Listing</h2>'+rows([['MLS® number',o.mls],['Last updated',o.upd&&fdate(o.upd)]])+(src?'<p class="src noprint"><a href="'+esc(src)+'" target="_blank" rel="noopener">All photos and details on '+(d.country==='CA'?'Realtor.ca':'Realtor.com')+' ↗</a></p>':'')+'</section></div></div>';
+  // Save button
+  const sb=document.getElementById('save'),paint=()=>{const on=!!loadSaved()[o.uid];sb.textContent=on?'\u2665 Saved':'\u2661 Save';sb.setAttribute('aria-pressed',on);sb.classList.toggle('on',on)};paint();
+  sb.addEventListener('click',()=>{toggleSave(S,o);paint()});
+  // Monthly cost: principal and interest on the loan, plus tax and HOA when the listing gives them
+  if(buyable){const $c=id=>document.getElementById(id);const calc=()=>{const dp=Math.min(100,Math.max(0,+$c('dp').value||0)),r=Math.max(0,+$c('ir').value||0)/1200,n=(+$c('tm').value)*12,L=o.lp*(1-dp/100);
+    const pi=r?L*r/(1-Math.pow(1+r,-n)):L/n,tx=o.tax?o.tax/12:0,ho=o.hoa||0;
+    $c('costs').innerHTML='<div class="key"><span class="eyebrow">Per month</span><b>'+money(pi+tx+ho)+'</b></div><div><span class="eyebrow">Loan payment</span><b>'+money(pi)+'</b></div>'+(tx?'<div><span class="eyebrow">Property tax</span><b>'+money(tx)+'</b></div>':'')+(ho?'<div><span class="eyebrow">HOA</span><b>'+money(ho)+'</b></div>':'')+'<div><span class="eyebrow">Down payment</span><b>'+money(o.lp-L)+'</b></div>'};
+    ['dp','ir','tm'].forEach(id=>$c(id).addEventListener('input',calc));calc()}
   if(o.lat!=null){const pts=[{lat:o.lat,lng:o.lng,status:CLS[o.st],subject:true},...comps.map(c=>({lat:c.lat,lng:c.lng,status:'Sold',html:'<a class="pop" href="'+esc(link(S,c))+'"><b>'+esc(c.addr||'')+'</b><span>Sold · '+money(price(c))+'</span></a>'}))];
     const go=()=>mlsMap(document.getElementById('map'),pts);document.readyState==='complete'?go():addEventListener('load',go)}
   })();</script>`;
-  return pageShell('Listing', body, 'Property listing', LEAFLET_CSS + LEAFLET_JS);
+  return pageShell('Listing', `<style>${LISTING_CSS}</style>` + body, 'Property listing', LEAFLET_CSS + LEAFLET_JS);
 }
 
 /**
@@ -299,6 +336,58 @@ function listingPage() {
  * @param {object[]} listings  hydrated rows from db.query
  * @param {{ descCap?: number }} opts  characters of description to keep per listing (0 = none)
  */
+/** Search index for the front page: every city and ZIP / postal-code area, with its state page. */
+export function placesIndex(groups) {
+  const out = [];
+  for (const g of groups) {
+    const slug = stateSlug(g.code, g.country); const cities = new Map(); const zips = new Map();
+    for (const l of g.listings) {
+      if (l.city) cities.set(l.city, (cities.get(l.city) ?? 0) + 1);
+      const z = l.postalCode ? (g.country === 'CA' ? String(l.postalCode).replace(/\s+/g, '').slice(0, 3).toUpperCase() : String(l.postalCode).slice(0, 5)) : null;
+      if (z) zips.set(z, (zips.get(z) ?? 0) + 1);
+    }
+    for (const [n, c] of cities) out.push([n, slug, g.code, c, 'c']);
+    for (const [n, c] of zips) out.push([n, slug, g.code, c, 'z']);
+  }
+  return out;
+}
+
+const HOME_CSS = `
+.gsearch{position:relative;margin:26px 0 6px;max-width:640px}
+.gsearch input{width:100%;font:inherit;font-size:17px;color:var(--ink);background:var(--field);border:1px solid var(--rule-strong);border-radius:2px;padding:12px 14px;height:50px}
+.gsearch input:focus{outline:2px solid var(--accent);outline-offset:-1px;border-color:transparent}
+.sugg{position:absolute;left:0;right:0;top:100%;z-index:10;background:var(--paper);border:1px solid var(--rule-strong);border-top:0;box-shadow:0 8px 24px rgba(0,0,0,.18)}
+.sugg a{display:flex;justify-content:space-between;gap:12px;padding:10px 14px;color:inherit;text-decoration:none;border-top:1px solid var(--rule)}
+.sugg a:hover,.sugg a.cur{background:color-mix(in srgb,var(--accent) 10%,transparent)}.sugg small{color:var(--muted)}
+.savedlist{margin:22px 0 4px}.savedlist h2{margin-bottom:8px}.savedgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px}
+.savedgrid a{display:block;color:inherit;text-decoration:none;border:1px solid var(--rule);position:relative}.savedgrid img,.savedgrid .ph{display:block;width:100%;height:130px;object-fit:cover;background:var(--rule)}
+.savedgrid .t{padding:8px 10px}.savedgrid b{display:block}.savedgrid small{color:var(--muted);font-size:12.5px}
+.savedgrid .x{position:absolute;top:6px;right:6px;background:var(--paper);border:1px solid var(--rule);border-radius:50%;width:28px;height:28px;cursor:pointer;color:var(--ink)}
+`;
+
+const HOME_TOP = `<style>${HOME_CSS}</style>
+  <div class="gsearch noprint"><input id="gq" type="search" autocomplete="off" placeholder="Search a city, ZIP or postal code" aria-label="Search a city, ZIP or postal code" aria-controls="gs" aria-autocomplete="list"><div class="sugg" id="gs" role="listbox" hidden></div></div>
+  <div class="savedlist noprint" id="savedbox" hidden><h2>Saved homes</h2><div class="savedgrid" id="saved"></div></div>
+  <script>(()=>{const $=id=>document.getElementById(id),q=$('gq'),box=$('gs');let P=null,cur=-1,items=[];
+  const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+  const load=()=>P||(P=fetch('data/places.json').then(r=>r.json()).catch(()=>[]));
+  async function suggest(){const t=q.value.trim().toLowerCase();if(t.length<2){box.hidden=true;return}const all=await load();
+    const hit=all.filter(p=>p[0].toLowerCase().includes(t)).sort((a,b)=>(b[0].toLowerCase().startsWith(t)-a[0].toLowerCase().startsWith(t))||b[3]-a[3]).slice(0,8);
+    items=hit.map(p=>({href:'state-'+p[1]+'.html?status=A&q='+encodeURIComponent(p[0]),html:'<span>'+esc(p[0])+', '+esc(p[2])+(p[4]==='z'?' <small>'+(/^[a-z]/i.test(p[0])?'postal area':'ZIP')+'</small>':'')+'</span><small>'+p[3].toLocaleString('en-US')+(p[3]===1?' listing':' listings')+'</small>'}));
+    cur=items.length?0:-1;box.innerHTML=items.length?items.map((x,i)=>'<a role="option" href="'+esc(x.href)+'" class="'+(i===0?'cur':'')+'">'+x.html+'</a>').join(''):'<a aria-disabled="true"><span>No city or ZIP matches</span></a>';box.hidden=false}
+  let tm;q.addEventListener('input',()=>{clearTimeout(tm);tm=setTimeout(suggest,120)});q.addEventListener('focus',load,{once:true});
+  q.addEventListener('keydown',e=>{const as=[...box.querySelectorAll('a[href]')];if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();if(!as.length)return;cur=(cur+(e.key==='ArrowDown'?1:-1)+as.length)%as.length;as.forEach((a,i)=>a.classList.toggle('cur',i===cur))}
+    else if(e.key==='Enter'&&as[cur]){e.preventDefault();location.href=as[cur].getAttribute('href')}else if(e.key==='Escape')box.hidden=true});
+  document.addEventListener('click',e=>{if(!e.target.closest('.gsearch'))box.hidden=true});
+  // saved homes, from this browser
+  const KEY='mls-saved-v1',get=()=>{try{return JSON.parse(localStorage.getItem(KEY)||'{}')||{}}catch(e){return {}}};
+  const fmt=(v,c)=>v==null?'—':new Intl.NumberFormat(c==='CAD'?'en-CA':'en-US',{style:'currency',currency:c||'USD',maximumFractionDigits:0}).format(v);
+  function draw(){const m=get(),xs=Object.values(m).sort((a,b)=>(b.at||0)-(a.at||0));$('savedbox').hidden=!xs.length;
+    $('saved').innerHTML=xs.map(x=>{const img=typeof x.photo==='string'&&/^https?:\\/\\//i.test(x.photo)?x.photo:null;return '<a href="listing.html?s='+encodeURIComponent(x.s)+'&id='+encodeURIComponent(x.uid)+'">'+(img?'<img src="'+esc(img)+'" alt="" loading="lazy">':'<span class="ph"></span>')
+      +'<span class="t"><b>'+fmt(x.price,x.cur)+'</b><small>'+esc(x.addr||'Address withheld')+' · '+esc(x.city||'')+'</small></span><button type="button" class="x" data-uid="'+esc(x.uid)+'" aria-label="Remove from saved">\u2715</button></a>'}).join('')}
+  $('saved').addEventListener('click',e=>{const b=e.target.closest('.x');if(!b)return;e.preventDefault();const m=get();delete m[b.dataset.uid];try{localStorage.setItem(KEY,JSON.stringify(m))}catch(err){}draw()});
+  draw()})();</script>`;
+
 export function buildSite(listings, out, { descCap = 280 } = {}) {
   mkdirSync(join(out, 'data'), { recursive: true });
   const byState = new Map();
@@ -320,7 +409,8 @@ export function buildSite(listings, out, { descCap = 280 } = {}) {
     write(g.href, statePage(g, marketStats(g.listings)));
   }
   write('listing.html', listingPage());
-  write('index.html', directoryPage(groups));
+  write(join('data', 'places.json'), JSON.stringify(placesIndex(groups)));
+  write('index.html', directoryPage(groups, { top: HOME_TOP }));
   // No cleanUrls: links carry query strings (listing.html?s=..&id=..), and a redirect per click is waste.
   write('vercel.json', JSON.stringify({ headers: [{ source: '/(.*)', headers: [{ key: 'X-Robots-Tag', value: 'noindex' }] }] }, null, 2));
   return { files, bytes, states: groups.length, listings: listings.length, descriptions: descCap > 0 };
