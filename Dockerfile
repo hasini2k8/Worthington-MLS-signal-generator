@@ -15,8 +15,11 @@ COPY src ./src
 COPY scripts/doctor.js ./scripts/doctor.js
 
 # Watches (with contract credentials) and snapshots live on a volume, owned by the unprivileged user.
-RUN mkdir -p /data && chown node:node /data
-USER node
+# Hosts such as Fly.io mount volumes owned by root, so the entrypoint fixes ownership as root and
+# then runs the generator as "node" (su-exec keeps it PID 1, so SIGTERM still reaches Node).
+COPY scripts/docker-entrypoint.sh /usr/local/bin/entrypoint
+RUN apk add --no-cache su-exec && sed -i 's/\r$//' /usr/local/bin/entrypoint && chmod +x /usr/local/bin/entrypoint \
+ && mkdir -p /data && chown node:node /data
 VOLUME ["/data"]
 
 EXPOSE 8791
@@ -25,4 +28,5 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
 
 # SIGTERM triggers the graceful shutdown in src/signal/index.js (SHUTDOWN_TIMEOUT_MS, default 60 s).
 STOPSIGNAL SIGTERM
+ENTRYPOINT ["/usr/local/bin/entrypoint"]
 CMD ["node", "src/signal/index.js"]

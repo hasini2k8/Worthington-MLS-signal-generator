@@ -1,0 +1,49 @@
+# Fly.io deployment for the MLS signal generator (src/signal/index.js, built from the Dockerfile).
+#
+# Exactly ONE machine: the watch file and snapshots live on one volume, and the scheduler must
+# not run twice. Deploy with --ha=false so Fly never adds a second machine.
+#
+#   fly apps create <name>                       (then set app = "<name>" below)
+#   fly volumes create mls_data --region yyz --size 1
+#   fly secrets set SIGNAL_GENERATOR_ASSIGN_SECRET=... REALTOR_CA_APIFY_TOKEN=...
+#   fly deploy --ha=false
+#
+# Worthington then uses SIGNAL_GENERATOR_BASE_URL = https://<name>.fly.dev
+app = "worthington-mls-generator"
+primary_region = "yyz"            # Toronto: Canadian listing data stays in Canada
+kill_signal = "SIGTERM"
+kill_timeout = "75s"              # a little longer than SHUTDOWN_TIMEOUT_MS (60 s)
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  PORT = "8791"
+  NODE_ENV = "production"
+  GENERATOR_WATCH_FILE = "/data/watches.json"
+  GENERATOR_SNAPSHOT_DIR = "/data/mls-snapshots"
+  # Worthington's API origin (it answers /health). Confirm with Worthington before hiring contracts.
+  API_BASE_URL = "https://api.worthington.ai"
+  MLS_DEFAULT_ADAPTER = "realtor_ca"
+
+[[mounts]]
+  source = "mls_data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 8791
+  force_https = true
+  auto_stop_machines = "off"      # always on: the 7-day cadence runs inside the process
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    grace_period = "15s"
+    interval = "30s"
+    timeout = "5s"
+    method = "GET"
+    path = "/health"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"
