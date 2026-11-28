@@ -150,6 +150,8 @@ Credential hashes are not replaced on pause or resume. While `paused`, admin scr
 
 ## Acceptance tests (Worthington side)
 
+**Working reference:** [`scripts/worthington-sim.js`](../scripts/worthington-sim.js) is a small in-memory copy of this whole spec (hire, list, revoke, pause/resume, scrape, messages, `POST /signals` with the listing gate, expiry). `npm run acceptance` runs the real generator against it and checks tests 1–8 below (34 checks, all passing). It never contacts Worthington; use it as a reference while building the real changes.
+
 Run these against a test generator (`npm run generator` with `MLS_FIXTURE_FILE=samples/mls-fixture.json`) or the hosted one with a test user.
 
 1. Hire an address watch → contract `active`; the generator's `/metrics` shows one `property_address:active` watch.
