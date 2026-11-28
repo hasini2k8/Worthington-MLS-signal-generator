@@ -16,6 +16,7 @@
     "doctor": "node scripts/doctor.js",
     "playground": "node scripts/playground.js 4300",
     "e2e": "node scripts/e2e.js",
+    "acceptance": "node scripts/acceptance.js",
     "stub:signals": "node scripts/stub-signals.js 8790",
     "probe:realtor-ca": "node scripts/probe-realtor-ca.js",
     "video:server": "node scripts/video-server.js 4180",
