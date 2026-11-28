@@ -60,3 +60,34 @@ export async function datasetItems(datasetId, tok) {
   }
   return items;
 }
+
+/**
+ * Recent runs of an actor (newest first) with their inputs, so a caller can reuse a run it already
+ * paid for instead of starting the same one again (e.g. after the process was interrupted).
+ * Only runs that succeeded or are still going are returned.
+ */
+export async function recentRunsWithInput(actorId, { sinceMs = 48 * 3600e3, limit = 200, token: tok } = {}) {
+  const id = actorId.replace('/', '~');
+  const { data } = await call(`/acts/${encodeURIComponent(id)}/runs?desc=1&limit=${limit}`, {}, tok);
+  const since = Date.now() - sinceMs;
+  const runs = data.items.filter((r) => Date.parse(r.startedAt) >= since && ['SUCCEEDED', 'RUNNING', 'READY'].includes(r.status));
+  const out = [];
+  for (const r of runs) {
+    try {
+      const res = await fetch(`${BASE}/key-value-stores/${r.defaultKeyValueStoreId}/records/INPUT`, { headers: { Authorization: `Bearer ${token(tok)}` } });
+      if (res.ok) out.push({ id: r.id, status: r.status, datasetId: r.defaultDatasetId, input: await res.json() });
+    } catch { /* skip a run whose input cannot be read */ }
+  }
+  return out;
+}
+
+/** Waits for a run that is already going, then returns its dataset items. */
+export async function waitForRunItems(runId, { timeoutSec = 3600, token: tok } = {}) {
+  const deadline = Date.now() + timeoutSec * 1000;
+  for (;;) {
+    const { data: run } = await call(`/actor-runs/${runId}?waitForFinish=60`, {}, tok);
+    if (run.status === 'SUCCEEDED') return datasetItems(run.defaultDatasetId, tok);
+    if (['FAILED', 'ABORTED', 'TIMED-OUT'].includes(run.status)) throw new Error(`Run ${runId} ended with ${run.status}`);
+    if (Date.now() > deadline) throw new Error(`Run ${runId} still ${run.status} after ${timeoutSec}s`);
+  }
+}

@@ -54,6 +54,22 @@
       "input": { "listingType": "for_sale", "limit": 10000 }
     },
     {
+      "name": "ca-all-live",
+      "source": "ca",
+      "runner": "realtorca-tiles",
+      "markets": "config/ca-markets.json",
+      "_note": "PAID (Apify): every for-sale realtor.ca listing within radiusKm of the largest city in each province and territory. Full 500-listing tiles are split into four and re-read (up to maxSplits levels).",
+      "input": { "maxListings": 500, "maxSplits": 4, "concurrency": 3 }
+    },
+    {
+      "name": "us-zip-live",
+      "source": "us",
+      "runner": "homeharvest",
+      "markets": "config/us-zip-markets.json",
+      "_note": "FREE: fills the cities whose city-wide live search hit Realtor.com's 10,000 cap, one search per ZIP. Regenerate the ZIP list with: node scripts/zip-markets.js",
+      "input": { "listingType": "for_sale", "limit": 10000 }
+    },
+    {
       "name": "us-sold-apify",
       "disabled": true,
       "source": "us",

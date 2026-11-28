@@ -1,0 +1,18 @@
+{
+  "_comment": "Canadian markets for the ca-all-live job: the largest city in each province and territory, every for-sale realtor.ca listing within radiusKm of the centre. Runs the paid Apify realtor.ca actor (about $0.79 per 1,000 results plus compute).",
+  "markets": [
+    { "state": "ON", "location": "Toronto, ON", "lat": 43.6532, "lng": -79.3832, "radiusKm": 15 },
+    { "state": "QC", "location": "Montreal, QC", "lat": 45.5019, "lng": -73.5674, "radiusKm": 15 },
+    { "state": "BC", "location": "Vancouver, BC", "lat": 49.2827, "lng": -123.1207, "radiusKm": 15 },
+    { "state": "AB", "location": "Calgary, AB", "lat": 51.0447, "lng": -114.0719, "radiusKm": 15 },
+    { "state": "MB", "location": "Winnipeg, MB", "lat": 49.8951, "lng": -97.1384, "radiusKm": 15 },
+    { "state": "SK", "location": "Saskatoon, SK", "lat": 52.1332, "lng": -106.6700, "radiusKm": 15 },
+    { "state": "NS", "location": "Halifax, NS", "lat": 44.6488, "lng": -63.5752, "radiusKm": 15 },
+    { "state": "NB", "location": "Moncton, NB", "lat": 46.0878, "lng": -64.7782, "radiusKm": 15 },
+    { "state": "NL", "location": "St. John's, NL", "lat": 47.5615, "lng": -52.7126, "radiusKm": 15 },
+    { "state": "PE", "location": "Charlottetown, PE", "lat": 46.2382, "lng": -63.1311, "radiusKm": 15 },
+    { "state": "YT", "location": "Whitehorse, YT", "lat": 60.7212, "lng": -135.0568, "radiusKm": 15 },
+    { "state": "NT", "location": "Yellowknife, NT", "lat": 62.4540, "lng": -114.3718, "radiusKm": 15 },
+    { "state": "NU", "location": "Iqaluit, NU", "lat": 63.7467, "lng": -68.5170, "radiusKm": 15 }
+  ]
+}

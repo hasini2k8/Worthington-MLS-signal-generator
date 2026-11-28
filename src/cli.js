@@ -12,12 +12,13 @@ import { findComps } from './comps.js';
 import { listingSheet, indexPage, directoryPage, statePageName, STATE_NAMES, fileName, money } from './generate/sheet.js';
 import { toCsv, toJson } from './generate/export.js';
 import { buildSite } from './generate/site.js';
+import { scrapeRealtorCaArea, recentTileRuns } from './realtorCaTiles.js';
 
 if (existsSync('.env')) process.loadEnvFile('.env');
 
 const HELP = `mls-generator
 
-  scrape <job|all>             Run Apify job(s) from config/sources.json and store results
+  scrape <job|all> [--from N]  Run job(s) from config/sources.json and store results (--from resumes a multi-market job)
   fetch-run <runId> --source ca|us   Import a finished Apify run's dataset
   import <file.json> --source ca|us  Import a dataset JSON you exported from Apify
   list [filters]               Print listings as a table
@@ -37,7 +38,7 @@ const { positionals, values: o } = parseArgs({
     source: { type: 'string' }, country: { type: 'string' }, status: { type: 'string' }, city: { type: 'string' },
     'min-price': { type: 'string' }, 'max-price': { type: 'string' }, 'min-beds': { type: 'string' }, limit: { type: 'string' },
     radius: { type: 'string' }, months: { type: 'string' }, active: { type: 'boolean' },
-    format: { type: 'string', default: 'csv' }, out: { type: 'string' }, 'from-raw': { type: 'string' }, config: { type: 'string', default: 'config/sources.json' },
+    format: { type: 'string', default: 'csv' }, out: { type: 'string' }, 'from-raw': { type: 'string' }, from: { type: 'string' }, config: { type: 'string', default: 'config/sources.json' },
   },
 });
 const [cmd, arg] = positionals;
@@ -125,10 +126,35 @@ async function run(db) {
         if (job.disabled) { console.error(`Skipping ${job.name} (disabled)`); continue; }
         const rawPath = join('data/raw', `${job.name}-${Date.now()}.json`);
         let items;
+        if (job.runner === 'realtorca-tiles') {
+          // Paid: every for-sale realtor.ca listing around each market's centre, tile by tile.
+          const { markets: allMarkets } = JSON.parse(readFileSync(job.markets, 'utf8'));
+          // --from N resumes a multi-market job at market N (1-based), e.g. after an interrupted run.
+          const markets = allMarkets.slice(Math.max(0, (Number(o.from) || 1) - 1));
+          if (markets.length < allMarkets.length) console.error(`Resuming ${job.name} at market ${allMarkets.length - markets.length + 1} of ${allMarkets.length}`);
+          let paidTotal = 0;
+          const reuse = await recentTileRuns(); // runs already paid for in the last 48 h
+          if (reuse.size) console.error(`${reuse.size} recent Apify tile run(s) found; matching tiles are reused, not paid again`);
+          for (const [i, m] of markets.entries()) {
+            console.error(`[${i + 1}/${markets.length}] ${job.name}: ${m.location} (${m.radiusKm} km)`);
+            try {
+              const r = await scrapeRealtorCaArea({ lat: m.lat, lng: m.lng }, m.radiusKm, { ...job.input, reuse });
+              paidTotal += r.paid;
+              writeFileSync(join('data/raw', `${job.name}-${m.state}-${Date.now()}.json`), JSON.stringify(r.items));
+              console.error(`  ${r.items.length} listings from ${r.runs} actor runs (${r.paid} results billed${r.reused ? `, ${r.reused} reused runs not billed again` : ''})${r.truncated ? `, ${r.truncated} tile(s) still full` : ''}${r.failed ? `, ${r.failed} tile(s) failed` : ''}`);
+              await ingest(db, r.items, job.source);
+            } catch (e) { console.error(`  skipped ${m.location}: ${e.message}`); }
+          }
+          console.error(`${job.name}: done; ${paidTotal} results billed in total (about $${(paidTotal * 0.79 / 1000).toFixed(2)} at $0.79 per 1,000, plus Apify compute)`);
+          continue;
+        }
         if (job.runner === 'homeharvest' && job.markets) {
           // One HomeHarvest run per market; each market is stored as soon as it arrives, so a
           // failure (rate limit, bad location) costs only that market.
-          const { markets } = JSON.parse(readFileSync(job.markets, 'utf8'));
+          const { markets: allMarkets } = JSON.parse(readFileSync(job.markets, 'utf8'));
+          // --from N resumes a multi-market job at market N (1-based), e.g. after an interrupted run.
+          const markets = allMarkets.slice(Math.max(0, (Number(o.from) || 1) - 1));
+          if (markets.length < allMarkets.length) console.error(`Resuming ${job.name} at market ${allMarkets.length - markets.length + 1} of ${allMarkets.length}`);
           const failed = [];
           for (const [i, m] of markets.entries()) {
             console.error(`[${i + 1}/${markets.length}] ${job.name}: ${m.location}`);
@@ -204,14 +230,17 @@ async function run(db) {
     case 'site': {
       // Large sets: per-state data files + one listing page (fits a static host's file/size caps).
       const out = o.out ?? 'output/site';
-      const budget = Number(process.env.SITE_MAX_MB ?? 95) * 1024 * 1024;
+      // 80 MB by default: leaves ~20 MB under Vercel Hobby's 100 MB upload cap for more markets.
+      const budget = Number(process.env.SITE_MAX_MB ?? 80) * 1024 * 1024;
       const listings = o['from-raw'] ? listingsFromRaw(o['from-raw']) : await query(db, { ...filters(), limit: o.limit ?? 10_000_000 });
-      let r = buildSite(listings, out);
-      if (r.bytes > budget) {
-        console.error(`Site is ${(r.bytes / 1048576).toFixed(1)} MB, over ${(budget / 1048576).toFixed(0)} MB; rebuilding without descriptions.`);
-        r = buildSite(listings, out, { descCap: 0 });
+      // Keep as much of each description as fits the budget: 280 characters, then 160, then 100, then none.
+      let r; let cap;
+      for (cap of [280, 160, 100, 0]) {
+        r = buildSite(listings, out, { descCap: cap });
+        if (r.bytes <= budget || cap === 0) break;
+        console.error(`Site is ${(r.bytes / 1048576).toFixed(1)} MB with ${cap}-character descriptions, over ${(budget / 1048576).toFixed(0)} MB; trying shorter.`);
       }
-      console.log(`Wrote ${r.listings} listings across ${r.states} states: ${r.files} files, ${(r.bytes / 1048576).toFixed(1)} MB${r.descriptions ? '' : ' (descriptions dropped to fit)'} to ${out}/`);
+      console.log(`Wrote ${r.listings} listings across ${r.states} states: ${r.files} files, ${(r.bytes / 1048576).toFixed(1)} MB${cap ? ` (descriptions up to ${cap} characters)` : ' (descriptions dropped to fit)'} to ${out}/`);
       if (r.bytes > budget) console.error('Still over the size budget: a Vercel Hobby CLI upload is capped at 100 MB.');
       break;
     }
