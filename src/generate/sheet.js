@@ -266,7 +266,7 @@ function gallery(photos, address) {
   })();</script>`;
 }
 
-export function listingSheet(l, { comps = null, history = [] } = {}) {
+export function listingSheet(l, { comps = null, history = [], back = { href: 'index.html', label: 'All listings' } } = {}) {
   const photos = [...new Set(l.photos.map(safeUrl).filter(Boolean))];
   const loc = [l.city, l.stateOrProvince, l.postalCode].filter(Boolean).join(', ');
   const price = headlinePrice(l);
@@ -327,7 +327,7 @@ export function listingSheet(l, { comps = null, history = [] } = {}) {
   const was = undisclosed(l) ? '<span class="was">† Last list price · sale price not disclosed</span>'
     : l.status === 'Sold' && l.soldPrice && l.listPrice && l.listPrice !== l.soldPrice ? `<span class="was">Listed at ${money(l.listPrice, l.currency)}</span>` : '';
 
-  const body = `${masthead(`<a class="noprint" href="index.html">← All listings</a>`)}
+  const body = `${masthead(`<a class="noprint" href="${esc(back.href)}">← ${esc(back.label)}</a>`)}
   <div class="head">
     <div>
       <div class="eyebrow"><span class="status ${esc(l.status)}">${esc(statusLabel(l.status))}</span>${l.status === 'Sold' && l.soldDate ? ` ${esc(date(l.soldDate))}` : ''}${l.mlsNumber ? `<span class="dot">·</span>MLS® ${esc(l.mlsNumber)}` : ''}</div>
@@ -374,7 +374,7 @@ function marketStats(listings) {
   return { html: `<div class="stats">${cells.map(([k, v, sub]) => `<div><span class="eyebrow">${k}</span><b>${v}</b><span class="sub">${sub}</span></div>`).join('')}</div>`, hidden, sold: sold.length };
 }
 
-export function indexPage(listings) {
+export function indexPage(listings, { title: forcedTitle, back } = {}) {
   const anyPhotos = listings.some((l) => safeUrl(l.photos[0]));
   const PAGE = 60;
   const items = listings.map((l) => {
@@ -400,16 +400,16 @@ export function indexPage(listings) {
 
   const countries = [...new Set(listings.map((l) => l.country))].sort();
   const places = Object.entries(listings.reduce((m, l) => { const k = [l.city, l.stateOrProvince].filter(Boolean).join(', '); if (k) m[k] = (m[k] ?? 0) + 1; return m; }, {})).sort((a, b) => b[1] - a[1]);
-  const title = places.length && places[0][1] / listings.length > 0.6 ? places[0][0] : 'Listings';
+  const title = forcedTitle ?? (places.length && places[0][1] / listings.length > 0.6 ? places[0][0] : 'Listings');
   const counts = listings.reduce((m, l) => { m[l.status] = (m[l.status] ?? 0) + 1; return m; }, {});
   const tabs = [['', 'All', listings.length], ...['Active', 'Pending', 'Sold', 'ForRent'].filter((s) => counts[s]).map((s) => [s, statusLabel(s), counts[s]])];
   const types = [...new Set(listings.map((l) => typeLabel(l.propertyType)).filter(Boolean))].sort();
   const stats = marketStats(listings);
   const geo = listings.some(hasGeo);
 
-  const body = `${masthead(`Updated ${date(new Date())}`)}
+  const body = `${masthead(back ? `<a class="noprint" href="${esc(back.href)}">← ${esc(back.label)}</a>` : `Updated ${date(new Date())}`)}
   <div class="intro">
-    <div class="eyebrow">Market register</div>
+    <div class="eyebrow">Market register${back ? ` · updated ${date(new Date())}` : ''}</div>
     <h1>${esc(title)}</h1>
   </div>
   ${stats.html}
@@ -479,3 +479,93 @@ export function indexPage(listings) {
   </script>`;
   return page(title === 'Listings' ? 'Listings' : `${title} listings`, body, `${listings.length} property listings`, geo ? LEAFLET_CSS + LEAFLET_JS : '');
 }
+
+export const STATE_NAMES = {
+  AL: 'Alabama', AK: 'Alaska', AZ: 'Arizona', AR: 'Arkansas', CA: 'California', CO: 'Colorado', CT: 'Connecticut', DE: 'Delaware',
+  DC: 'District of Columbia', FL: 'Florida', GA: 'Georgia', HI: 'Hawaii', ID: 'Idaho', IL: 'Illinois', IN: 'Indiana', IA: 'Iowa',
+  KS: 'Kansas', KY: 'Kentucky', LA: 'Louisiana', ME: 'Maine', MD: 'Maryland', MA: 'Massachusetts', MI: 'Michigan', MN: 'Minnesota',
+  MS: 'Mississippi', MO: 'Missouri', MT: 'Montana', NE: 'Nebraska', NV: 'Nevada', NH: 'New Hampshire', NJ: 'New Jersey',
+  NM: 'New Mexico', NY: 'New York', NC: 'North Carolina', ND: 'North Dakota', OH: 'Ohio', OK: 'Oklahoma', OR: 'Oregon',
+  PA: 'Pennsylvania', RI: 'Rhode Island', SC: 'South Carolina', SD: 'South Dakota', TN: 'Tennessee', TX: 'Texas', UT: 'Utah',
+  VT: 'Vermont', VA: 'Virginia', WA: 'Washington', WV: 'West Virginia', WI: 'Wisconsin', WY: 'Wyoming',
+  ON: 'Ontario', BC: 'British Columbia', AB: 'Alberta', QC: 'Quebec', MB: 'Manitoba', SK: 'Saskatchewan', NS: 'Nova Scotia',
+  NB: 'New Brunswick', NL: 'Newfoundland and Labrador', PE: 'Prince Edward Island', YT: 'Yukon', NT: 'Northwest Territories', NU: 'Nunavut',
+};
+
+export const statePageName = (code) => `state-${String(code || 'other').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.html`;
+
+const DIR_CSS = `
+.dir{border-top:1px solid var(--rule-strong);margin-top:28px}
+.dir a.st{display:grid;grid-template-columns:minmax(0,2.2fr) repeat(4,minmax(0,1fr));gap:16px;align-items:baseline;padding:14px 4px;border-bottom:1px solid var(--rule);color:inherit;text-decoration:none}
+.dir a.st[hidden]{display:none}
+.cpanel[hidden]{display:none}
+.dir a.st:hover{background:color-mix(in srgb,var(--accent) 6%,transparent)}
+.dir .hd{display:grid;grid-template-columns:minmax(0,2.2fr) repeat(4,minmax(0,1fr));gap:16px;padding:10px 4px;border-bottom:1px solid var(--rule)}
+.dir b{font:600 19px/1.2 var(--serif)}.dir small{display:block;color:var(--muted);font-size:13px;margin-top:3px}
+.dir .num{text-align:right;font-variant-numeric:tabular-nums}
+.dirtools{display:flex;gap:12px;align-items:center;margin-top:26px}
+.dirtools input{flex:1;max-width:360px;font:inherit;font-size:14px;color:var(--ink);background:var(--field);border:1px solid var(--rule);border-radius:2px;padding:7px 10px;height:38px}
+.dirtools input:focus{outline:2px solid var(--accent);outline-offset:-1px;border-color:transparent}
+.dirtools #count{color:var(--muted);font-size:13.5px}
+@media (max-width:720px){.dir a.st,.dir .hd{grid-template-columns:minmax(0,1.6fr) repeat(2,minmax(0,1fr))}.dir .wide{display:none}}
+`;
+
+const COUNTRY = { US: { name: 'United States', unit: 'states', label: 'State' }, CA: { name: 'Canada', unit: 'provinces', label: 'Province' } };
+
+/**
+ * Landing page with one tab per country (United States, Canada). Each tab lists that country's
+ * states or provinces, linking to their registers. A country with no listings shows an empty tab.
+ */
+export function directoryPage(groups, { countries = ['US', 'CA'] } = {}) {
+  const countryOf = (g) => g.country ?? g.listings[0]?.country ?? 'US';
+  const codes = [...new Set([...countries, ...groups.map(countryOf)])];
+  const all = groups.flatMap((g) => g.listings);
+  const panel = (cc, i) => {
+    const meta = COUNTRY[cc] ?? { name: cc, unit: 'regions', label: 'Region' };
+    const gs = groups.filter((g) => countryOf(g) === cc);
+    const ls = gs.flatMap((g) => g.listings);
+    if (!ls.length) {
+      return `<section class="cpanel" id="p-${cc}" role="tabpanel" aria-labelledby="t-${cc}"${i ? ' hidden' : ''}>
+      <div class="intro"><div class="eyebrow">Market register</div><h1>${esc(meta.name)}</h1></div>
+      <p class="empty" style="display:block">No ${esc(meta.name)} listings yet.</p></section>`;
+    }
+    const stats = marketStats(ls);
+    const rowsHtml = gs.map((g) => {
+      const active = g.listings.filter((l) => l.status === 'Active');
+      const sold = g.listings.filter((l) => l.status === 'Sold');
+      const cities = Object.entries(g.listings.reduce((m, l) => { if (l.city) m[l.city] = (m[l.city] ?? 0) + 1; return m; }, {}))
+        .sort((x, y) => y[1] - x[1]).slice(0, 3).map(([c]) => c);
+      const text = [g.name, g.code, ...cities].join(' ').toLowerCase();
+      return `<a class="st" href="${esc(g.href)}" data-text="${esc(text)}"><span><b>${esc(g.name)}</b><small>${esc(cities.join(' · ') || '—')}</small></span>
+        <span class="num">${n(active.length)}</span><span class="num">${n(sold.length)}</span>
+        <span class="num wide">${compact(median(active.map((l) => l.listPrice)))}</span><span class="num wide">${compact(median(sold.map(headlinePrice)))}</span></a>`;
+    }).join('');
+    return `<section class="cpanel" id="p-${cc}" role="tabpanel" aria-labelledby="t-${cc}"${i ? ' hidden' : ''}>
+    <div class="intro"><div class="eyebrow">Market register · ${n(gs.length)} ${meta.unit} · ${n(ls.length)} properties</div><h1>${esc(meta.name)}</h1></div>
+    ${stats.html}
+    <div class="dirtools noprint"><input type="search" class="dq" placeholder="Search ${meta.label.toLowerCase()} or city" aria-label="Search ${meta.unit} and cities"><span class="dc" aria-live="polite"></span></div>
+    <div class="dir">
+      <div class="hd eyebrow"><span>${meta.label}</span><span class="num">For sale</span><span class="num">Sold</span><span class="num wide">Median asking</span><span class="num wide">Median sold</span></div>
+      <div class="dg">${rowsHtml}</div>
+    </div>
+    ${stats.hidden ? '<p class="fine">Some sold properties are in non-disclosure states; their price is the last list price.</p>' : ''}</section>`;
+  };
+  const count = (cc) => groups.filter((g) => countryOf(g) === cc).reduce((k, g) => k + g.listings.length, 0);
+  const body = `${masthead(`Updated ${date(new Date())}`)}
+  <style>${DIR_CSS}</style>
+  <div class="tools noprint" style="margin-top:22px"><div class="tabrow"><div class="tabs" role="tablist" aria-label="Country">${codes.map((cc, i) => `<button type="button" role="tab" id="t-${cc}" data-co="${cc}" aria-controls="p-${cc}" aria-pressed="${i === 0}" aria-selected="${i === 0}">${esc(COUNTRY[cc]?.name ?? cc)}<i>${n(count(cc))}</i></button>`).join('')}</div></div></div>
+  ${codes.map(panel).join('')}
+  <p class="fine">Compiled from publicly available listing data. Each state or province covers its largest market and nearby listings, not the whole region. Information is believed reliable but not guaranteed. MLS® and REALTOR® are trademarks of CREA and NAR.</p>
+  <script>(()=>{const tabs=[...document.querySelectorAll('[data-co]')],panels=[...document.querySelectorAll('.cpanel')];
+  const show=cc=>{tabs.forEach(t=>{const on=t.dataset.co===cc;t.setAttribute('aria-pressed',on);t.setAttribute('aria-selected',on)});panels.forEach(p=>p.hidden=p.id!=='p-'+cc);
+    history.replaceState(null,'',cc===tabs[0].dataset.co?location.pathname:'?country='+cc.toLowerCase())};
+  tabs.forEach(t=>t.addEventListener('click',()=>show(t.dataset.co)));
+  panels.forEach(p=>{const q=p.querySelector('.dq');if(!q)return;const rows=[...p.querySelectorAll('.dg a')],c=p.querySelector('.dc'),unit=p.querySelector('.hd span').textContent.toLowerCase()==="province"?"provinces":"states";
+    const apply=()=>{const t=q.value.trim().toLowerCase();let k=0;rows.forEach(r=>{const on=!t||r.dataset.text.includes(t);r.hidden=!on;if(on)k++});c.textContent=k===rows.length?rows.length+' '+unit:k+' of '+rows.length+' '+unit};
+    q.addEventListener('input',apply);apply()});
+  const want=(new URLSearchParams(location.search).get('country')||'').toUpperCase();if(tabs.some(t=>t.dataset.co===want))show(want)})();</script>`;
+  return page('Listings · United States and Canada', body, `${all.length} property listings across ${groups.length} states and provinces`);
+}
+
+// Shared with the data-driven site (src/generate/site.js).
+export { page as pageShell, masthead, marketStats, MAP_JS, LEAFLET_CSS, LEAFLET_JS, addressText, typeLabel, esc, json, compact, n as fmtNum, date as fmtDate, median, headlinePrice };

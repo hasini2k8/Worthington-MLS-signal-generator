@@ -130,6 +130,34 @@ test('db upsert, history, comps, outputs', async () => {
   } finally { await closeDb(db); }
 });
 
+test('data-driven site: one data file per state, one listing page, no per-listing HTML', async () => {
+  const { buildSite, FIELDS } = await import('../src/generate/site.js');
+  const { mkdtempSync, readdirSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const out = mkdtempSync(join(tmpdir(), 'mls-site-'));
+  const listings = [...us.map(mapUs), ...ca.map(mapRealtorCa)].map((l, i) => (i === 0 ? { ...l, description: `<script>alert(1)</script>${'x'.repeat(500)}` } : l));
+  const r = buildSite(listings, out, { descCap: 100 });
+  assert.equal(r.listings, listings.length);
+  assert.deepEqual(readdirSync(out).sort(), ['data', 'index.html', 'listing.html', 'state-ca-bc.html', 'state-ca-on.html', 'state-tx.html', 'vercel.json']);
+  const tx = JSON.parse(readFileSync(join(out, 'data', 'tx.json'), 'utf8'));
+  assert.deepEqual(tx.fields, FIELDS);
+  assert.equal(tx.rows.length, 5);
+  const first = Object.fromEntries(FIELDS.map((k, j) => [k, tx.rows.find((row) => row[0] === listings[0].uid)[j]]));
+  assert.ok(first.desc.length <= 100, 'description capped');
+  for (const f of ['index.html', 'state-tx.html', 'listing.html']) assert.ok(!readFileSync(join(out, f), 'utf8').includes('alert(1)'), `${f} carries no scraped text`);
+  const index = readFileSync(join(out, 'index.html'), 'utf8');
+  assert.match(index, /href="state-tx\.html"/);
+  assert.match(index, /data-co="US"[^>]*>United States/, 'US tab');
+  assert.match(index, /data-co="CA"[^>]*>Canada/, 'Canada tab');
+  assert.match(index, /href="state-ca-on\.html"/, 'provinces never clash with California (state-ca.html)');
+  assert.equal(JSON.parse(readFileSync(join(out, 'data', 'ca-on.json'), 'utf8')).country, 'CA');
+  // a US-only site still shows an (empty) Canada tab
+  const usOnly = mkdtempSync(join(tmpdir(), 'mls-site-'));
+  buildSite(us.map(mapUs), usOnly);
+  assert.match(readFileSync(join(usOnly, 'index.html'), 'utf8'), /No Canada listings yet/);
+});
+
 test('sheet escapes HTML from scraped text', () => {
   const l = mapRealtorCa({ ...ca[0], PublicRemarks: '<script>alert(1)</script>' });
   const html = listingSheet(l);
