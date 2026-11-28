@@ -47,8 +47,9 @@ Each line names where the requirement lives and the test that covers it (`test/s
 
 | Requirement | Status | Where · test |
 |---|---|---|
-| Revoke → `200 { contractId, status: "revoked" }`, including when the watch is already gone. Missing id → 400. Per-contract snapshots dropped, shared cache kept | ✅ | `engine.revoke` · *revoke is idempotent…* |
-| Pause and resume tables (already paused, already active, not watched 404, cannot be paused/resumed 400, missing id 400, 401) | ✅ | `engine.pause/resume` · *pause, resume and expiry* |
+| Revoke → `200 { contractId, status: "revoked" }`, including when the watch is already gone. Missing id → 400. Credential, due time and per-contract snapshots dropped, shared cache kept. The row stays as a `revoked` tombstone, so `/pause`, `/resume`, `/scrape` and `/messages` answer 400 (cannot be paused / resumed, not active) rather than 404. An already expired watch stays `expired` | ✅ | `engine.revoke` · *revoke is idempotent…*, *re-hire of a revoked…* |
+| Reused row (expired, revoked or rejected) assigned again → a fresh watch with the new credential and a new first run. A live (active or paused) watch is never replaced | ✅ | `engine.assign` · *re-hire of a revoked, expired or rejected row…* |
+| Pause and resume tables (already paused, already active, not watched 404, expired / revoked / never accepted → cannot be paused/resumed 400, missing id 400, 401). A rejected assign is remembered so a later pause gets 400 | ✅ | `engine.pause/resume` · *pause, resume and expiry* |
 | While paused: no cadence runs, `/scrape` and `/messages` → `"Contract is not active"`, snapshots and credential kept | ✅ | · *pause, resume and expiry* |
 | Resume doesn't resend inventory or baseline, and the next scrape is due promptly | ✅ | · *pause, resume and expiry* |
 | No scraping or submitting past expiresAt. The stop is logged, and the generator doesn't call Worthington | ✅ | `engine.expireIfDue`, checked before each submit · *pause, resume and expiry* |
@@ -58,7 +59,7 @@ Each line names where the requirement lives and the test that covers it (`test/s
 
 | Requirement | Status | Where · test |
 |---|---|---|
-| `/scrape {contractId}` → `202 { accepted: true }`. Overlapping → 409. `days` accepted and ignored. `participants` → 400. Paused → 400. Unknown → 404 | ✅ | `server.js` · *routes* |
+| `/scrape {contractId}` → `202 { accepted: true }`. Overlapping → 409. `days` accepted and ignored. `participants` → 400. Paused, expired or revoked → 400. Unknown → 404 | ✅ | `server.js` · *routes* |
 | One scrape at a time per contract, with cadence and admin runs sharing the lock | ✅ | `engine.startScrape` · *routes* |
 | `/messages {contractId, listingId}` → 201 submitted, 200 duplicate (no change), 500 failed with a reason, 404, 400. A down source only resubmits a pending event and never invents a change | ✅ | `engine.submitOne` · *routes* |
 | First run starts promptly after accept, then every 7 days after the last successful scrape, with jitter | ✅ | `engine.assign`, `scrape`, `scheduler.js` · *address watch…* |
@@ -101,10 +102,10 @@ Each line names where the requirement lives and the test that covers it (`test/s
 |---|---|---|
 | `POST {API_BASE_URL}/signals` with the contract credential. No `handle` and no `userId` | ✅ | `submit.js`, `envelope.buildRequest` · *address watch: baseline…* |
 | `signalType: "listing"`, `sourceType: "mls"`, `receivedAt` = observedAt, sender from the brokerage then the agent, otherwise omitted | ✅ | `envelope.js` · *address watch: baseline…* |
-| `sourceId` = `{provider}:{board or na}:{mls or propertyKey}:{eventType}:{changeKey}`, where the changeKey is a SHA-256 of the canonical JSON. Retries reuse it | ✅ | `diff.makeSourceId`, `engine.send` · *address watch…*, *listing with no MLS number…* |
+| `sourceId` = `{provider}:{board or na}:{mls or propertyKey}:{eventType}:{changeKey}`, where the changeKey is a SHA-256 of the canonical JSON. Retries reuse it. Never longer than 512 characters: a very long propertyKey is shortened with a hash, so the changeKey is never cut off | ✅ | `diff.makeSourceId`, `engine.send` · *address watch…*, *listing with no MLS number…*, *sourceId stays within 512…* |
 | Binding ids always present. Neighbourhood sends null for all three | ✅ | `buildRequest` · *neighbourhood: opening inventory…* |
 | Envelope `worthington.mls_signal.v1` with every field: tier, priority, contract echo, listing, previous, diff, relatedListings, provenance | ✅ | `envelope.buildEnvelope` |
-| `previous` is null on baseline, inventory and listing_new | ✅ | `engine.send` · *relist falls back…* |
+| `previous` is null on baseline, inventory and listing_new. On listing_removed both `listing` and `previous` are the last good snapshot | ✅ | `engine.send`, `engine.process` · *relist falls back…*, *removals…* |
 | content.body under 256 KB (raw, then photo URLs dropped if needed) | ✅ | `envelope.fit` · *neighbourhood…* |
 | Retries on network errors, 500 and 503. No retry on 400 or 422. On 401, stop and record the credential as rejected. 201 and 200 count as done | ✅ | `submit.js`, `engine.post` · *401 from /signals…* |
 | Partial batches: only accepted listings advance, and the first run is done only when every item is accepted or skipped | ✅ | · *partial submit…* |
