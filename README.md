@@ -41,6 +41,8 @@ MLS_FIXTURE_FILE=samples/mls-fixture.json npm run generator   # fixture data; dr
 | Geocoder: `none` (default) or `nominatim` | `src/signal/geo.js` |
 | Acceptance tests (stub `/signals`) | `test/signal.test.js` |
 
+Hosted on **Fly.io** (`fly.toml`): `https://worthington-mls-generator.fly.dev`, one always-on machine in Toronto with a 1 GB volume for the watch file and snapshots. Set secrets with `scripts/set-fly-secrets.ps1` (you paste the Apify token; it generates the assign secret and prints it once for Worthington), then `fly deploy --ha=false`. What Worthington must change to accept MLS signals is in [`docs/worthington-mls-changes.md`](docs/worthington-mls-changes.md).
+
 Choices the spec left open, which are easy to change:
 - **Adapter.** `realtor_ca` is the default for `"provider": "mls"`. It reads the realtor.ca map for a bounding box around the circle, then applies the exact haversine radius here. A page that hits `REALTOR_CA_MAX_LISTINGS` (500) is reported `complete: false`, so a dense circle fails instead of sending a partial inventory. Raise the cap for dense areas.
 - **Address watches need coordinates** with this adapter: either the geocoder (`GEOCODER=nominatim`, `GEOCODER_USER_AGENT=...`) or `address.lat/lng` on the hire. Without them the scrape fails and retries, and assign still succeeds. Nominatim is a stand-in until a geocoder is picked.
