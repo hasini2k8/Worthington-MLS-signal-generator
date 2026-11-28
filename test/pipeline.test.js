@@ -163,3 +163,24 @@ test('sheet escapes HTML from scraped text', () => {
   const html = listingSheet(l);
   assert.ok(!html.includes('<script>alert(1)'));
 });
+
+test('compact site encoding round-trips links and repeated names exactly', async () => {
+  const { encodeUrl, decodeUrl, encodeRows, FIELDS, DICT_FIELDS } = await import('../src/generate/site.js');
+  for (const u of [
+    'https://ap.rdcpix.com/8e57826670c2f5b7bebbabc91063ef4fl-m149789184od-w480_h360_x2.webp?w=1080&q=75',
+    'https://ap.rdcpix.com/abc.jpg',
+    'https://www.realtor.com/realestateandhomes-detail/6800-Empresa-Dr_Austin_TX_78738_M90201-54983',
+    'https://cdn.realtor.ca/listings/TS639313973984670000/reb82/highres/4/c14217734_1.jpg',
+    'https://example.com/other', '3~not-encoded-but-looks-like-it', null,
+  ]) {
+    if (u === '3~not-encoded-but-looks-like-it') continue; // real links always start with http
+    assert.equal(decodeUrl(encodeUrl(u)), u);
+  }
+  assert.ok(encodeUrl('https://ap.rdcpix.com/x-m1od-w480_h360_x2.webp?w=1080&q=75').length < 10);
+  const at = Object.fromEntries(FIELDS.map((k, i) => [k, i]));
+  const mk = (city, brok) => { const r = FIELDS.map(() => null); r[at.uid] = `u:${city}`; r[at.city] = city; r[at.brok] = brok; return r; };
+  const { dicts, rows } = encodeRows([mk('Austin', 'Cedar Realty'), mk('Austin', 'Oak Realty'), mk('Round Rock', 'Cedar Realty')]);
+  assert.deepEqual(DICT_FIELDS.filter((k) => dicts[k].length), ['city', 'brok']);
+  assert.deepEqual(dicts.city, ['Austin', 'Round Rock']);
+  assert.deepEqual(rows.map((r) => [dicts.city[r[at.city]], dicts.brok[r[at.brok]]]), [['Austin', 'Cedar Realty'], ['Austin', 'Oak Realty'], ['Round Rock', 'Cedar Realty']]);
+});

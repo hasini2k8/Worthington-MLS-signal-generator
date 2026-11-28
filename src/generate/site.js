@@ -23,6 +23,52 @@ const day = (v) => (v ? String(v).slice(0, 10) : null);
 /** Page/data name for a state or province. Canadian provinces get a ca- prefix so they never clash with US codes (CA = California). */
 export const stateSlug = (code, country = 'US') => `${country === 'CA' ? 'ca-' : ''}${String(code || 'other').toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
 
+// ---------- compact encoding (keeps the whole site under the host's upload cap) ----------
+// Links: most share a start and an end, so a link is stored as "<book index>~<middle>" and rebuilt in
+// the browser (anything else is stored as-is). Repeated names (city, type, brokerage, agent) are
+// stored once per state file and referenced by number.
+export const URL_BOOK = [
+  ['https://ap.rdcpix.com/', 'od-w480_h360_x2.webp?w=1080&q=75'],
+  ['https://ap.rdcpix.com/', ''],
+  ['https://nh.rdcpix.com/', 'od-w480_h360_x2.webp?w=1080&q=75'],
+  ['https://nh.rdcpix.com/', ''],
+  ['https://www.realtor.com/realestateandhomes-detail/', ''],
+  ['https://cdn.realtor.ca/listings/', '_1.jpg'],
+  ['https://cdn.realtor.ca/', ''],
+  ['https://www.realtor.ca/real-estate/', ''],
+];
+export function encodeUrl(u) {
+  if (typeof u !== 'string') return u;
+  for (let k = 0; k < URL_BOOK.length; k++) {
+    const [p, x] = URL_BOOK[k];
+    if (u.startsWith(p) && u.endsWith(x) && u.length >= p.length + x.length) return k + '~' + u.slice(p.length, u.length - x.length);
+  }
+  return u;
+}
+export function decodeUrl(v) {
+  const m = typeof v === 'string' ? /^(\d+)~/.exec(v) : null;
+  return m && URL_BOOK[+m[1]] ? URL_BOOK[+m[1]][0] + v.slice(m[0].length) + URL_BOOK[+m[1]][1] : v;
+}
+export const DICT_FIELDS = ['city', 'type', 'brok', 'agent'];
+
+/** Rows for one state file: links shortened, repeated names replaced by indexes into dicts. */
+export function encodeRows(rows) {
+  const dicts = {}; const idx = {};
+  for (const k of DICT_FIELDS) { dicts[k] = []; idx[k] = new Map(); }
+  const at = Object.fromEntries(FIELDS.map((k, i) => [k, i]));
+  const out = rows.map((row0) => {
+    const o = row0.slice();
+    o[at.photo] = encodeUrl(o[at.photo]); o[at.url] = encodeUrl(o[at.url]);
+    for (const k of DICT_FIELDS) {
+      const v = o[at[k]]; if (v == null) continue;
+      if (!idx[k].has(v)) { idx[k].set(v, dicts[k].length); dicts[k].push(v); }
+      o[at[k]] = idx[k].get(v);
+    }
+    return o;
+  });
+  return { dicts, rows: out };
+}
+
 function row(l, descCap) {
   const desc = descCap && l.description ? String(l.description).replace(/\s+/g, ' ').trim() : null;
   return [
@@ -51,10 +97,22 @@ const ppsf=o=>price(o)&&o.sqft?price(o)/o.sqft:null;
 const link=(s,o)=>'listing.html?s='+encodeURIComponent(s)+'&id='+encodeURIComponent(o.uid);
 const km=(a,b)=>{const R=6371,t=x=>x*Math.PI/180,dl=t(b.lat-a.lat),dn=t(b.lng-a.lng),h=Math.sin(dl/2)**2+Math.cos(t(a.lat))*Math.cos(t(b.lat))*Math.sin(dn/2)**2;return 2*R*Math.asin(Math.sqrt(h))};
 const median=xs=>{const s=xs.filter(x=>x!=null&&isFinite(x)).sort((a,b)=>a-b);if(!s.length)return null;const m=s.length>>1;return s.length%2?s[m]:(s[m-1]+s[m])/2};
-async function loadState(s){const r=await fetch('data/'+encodeURIComponent(s)+'.json');if(!r.ok)throw new Error('HTTP '+r.status);const d=await r.json();CUR=d.country==='CA'?'CAD':'USD';return d}
+async function loadState(s){const r=await fetch('data/'+encodeURIComponent(s)+'.json');if(!r.ok)throw new Error('HTTP '+r.status);const d=await r.json();CUR=d.country==='CA'?'CAD':'USD';
+  // undo the compact encoding: links rebuilt from urlBook, names looked up in dicts
+  const B=d.urlBook||[],du=v=>{const m=typeof v==='string'?/^(\\d+)~/.exec(v):null;return m&&B[+m[1]]?B[+m[1]][0]+v.slice(m[0].length)+B[+m[1]][1]:v};
+  const D=d.dicts||{},dk=Object.keys(D).map(k=>[d.fields.indexOf(k),D[k]]).filter(([i])=>i>=0),P=d.fields.indexOf('photo'),U=d.fields.indexOf('url');
+  for(const row of d.rows){row[P]=du(row[P]);row[U]=du(row[U]);for(const[i,t]of dk)if(typeof row[i]==='number')row[i]=t[row[i]]}
+  return d}
 `;
 
+// Pins group into numbered clusters when zoomed out (Leaflet.markercluster, same CDN as Leaflet).
+const CLUSTER_ASSETS = '<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.css">'
+  + '<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/leaflet.markercluster.js"></script>';
+
 const EXPLORE_CSS = `
+.clu{display:grid;place-items:center;border-radius:50%;background:color-mix(in srgb,var(--accent) 88%,transparent);color:var(--paper);font:600 12px/1 system-ui,sans-serif;box-shadow:0 0 0 5px color-mix(in srgb,var(--accent) 28%,transparent);cursor:pointer}
+.clu.m{font-size:13px}.clu.l{font-size:14px}
+.clu.hot{background:var(--ink);box-shadow:0 0 0 5px color-mix(in srgb,var(--ink) 30%,transparent)}
 .page{max-width:1400px}
 .xbar{position:sticky;top:0;z-index:5;background:var(--paper);padding:12px 0 10px;border-bottom:1px solid var(--rule)}
 .xbar .controls{margin-top:8px}
@@ -124,15 +182,24 @@ function statePage(group, stats) {
   let map=null,layer=null,byUid=new Map(),hot=null;
   if(window.L){map=L.map('map',{preferCanvas:true,renderer:L.canvas({padding:.5,tolerance:8})});
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,className:dark?'tiles dark':'tiles',attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'}).addTo(map);
-    layer=L.layerGroup().addTo(map);map.setView([39.5,-98.35],4)}
+    layer=(L.markerClusterGroup?L.markerClusterGroup({chunkedLoading:true,showCoverageOnHover:false,spiderfyOnMaxZoom:true,maxClusterRadius:z=>z<12?80:50,disableClusteringAtZoom:17,
+      iconCreateFunction:c=>{const n=c.getChildCount(),k=n<100?'':n<1000?' m':' l',d=n<100?30:n<1000?36:44;
+        return L.divIcon({html:n>=1000?(Math.round(n/100)/10)+'k':String(n),className:'clu'+k,iconSize:L.point(d,d)})}}):L.layerGroup()).addTo(map);map.setView([39.5,-98.35],4)}
   else $('map').innerHTML='<p class="empty" style="display:block;padding:20px">The map could not load. The list still works.</p>';
   const geo=o=>o.lat!=null&&o.lng!=null;
   function popup(o){const img=url(o.photo);return '<a class="mpop" href="'+esc(link(S,o))+'">'+(img?'<img src="'+esc(img)+'" alt="">':'<span class="ph"></span>')
     +'<span><b>'+money(price(o))+(hidden(o)?'†':'')+'</b><span>'+LABEL[o.st]+'</span><span>'+esc(o.addr||'Address withheld')+'</span><span>'+[o.bd!=null&&num(o.bd)+' bd',o.ba!=null&&num(o.ba)+' ba',o.sqft&&num(o.sqft)+' sq ft'].filter(Boolean).join(' · ')+'</span><em>View details →</em></span></a>'}
-  function drawMarkers(){if(!map)return;layer.clearLayers();byUid.clear();hot=null;
+  function drawMarkers(){if(!map)return;layer.clearLayers();byUid.clear();hot=null;const ms=[];
     for(const o of hits){if(!geo(o))continue;const m=L.circleMarker([o.lat,o.lng],{...PIN,fillColor:COL[o.st],fillOpacity:.9});
-      m.on('click',()=>{m.bindPopup(popup(o),{maxWidth:340}).openPopup()});m.addTo(layer);byUid.set(o.uid,m)}}
-  function fitTo(list){if(!map)return;const pts=list.filter(geo).map(o=>[o.lat,o.lng]);if(pts.length)map.fitBounds(L.latLngBounds(pts).pad(.04),{maxZoom:15})}
+      m.on('click',()=>{m.bindPopup(popup(o),{maxWidth:340}).openPopup()});ms.push(m);byUid.set(o.uid,m)}
+    layer.addLayers?layer.addLayers(ms):ms.forEach(m=>m.addTo(layer))}
+  // Frames where most listings are: with many pins, the outer 8% on each side are ignored so a few
+  // far-away listings do not zoom the map out to the whole state.
+  function fitTo(list){if(!map)return;const g=list.filter(geo);if(!g.length)return;
+    if(g.length<50)return map.fitBounds(L.latLngBounds(g.map(o=>[o.lat,o.lng])).pad(.04),{maxZoom:15});
+    const q=(xs,p)=>xs[Math.min(xs.length-1,Math.max(0,Math.floor(p*(xs.length-1))))];
+    const la=g.map(o=>o.lat).sort((x,y)=>x-y),ln=g.map(o=>o.lng).sort((x,y)=>x-y);
+    map.fitBounds([[q(la,.08),q(ln,.08)],[q(la,.92),q(ln,.92)]],{padding:[12,12],maxZoom:15})}
   // ---- filters ----
   function match(o){const t=$('q').value.trim().toLowerCase(),b=$('beds').value,ba=$('baths').value,p=$('price').value,ty=$('type').value;
     if(status&&o.st!==status)return false;if(b&&!(o.bd>=+b))return false;if(ba&&!(o.ba>=+ba))return false;if(ty&&o.type!==ty)return false;
@@ -172,13 +239,17 @@ function statePage(group, stats) {
   $('reset').addEventListener('click',()=>{sel.forEach(e=>e.value=e.id==='so'?'date':'');status='';setTab();apply(true)});
   if(map){let mt;map.on('moveend',()=>{clearTimeout(mt);mt=setTimeout(()=>renderList(),120)})}
   // list and map stay linked: pointing at a row highlights its pin
-  const cool=()=>{if(hot)hot.setStyle(PIN);hot=null};
-  $('g').addEventListener('mouseover',e=>{const r=e.target.closest('.row');if(!r||!map)return;const m=byUid.get(r.dataset.uid);if(m===hot)return;cool();if(m){m.setStyle(HOT);m.bringToFront();hot=m}});
+  let hotClu=null;
+  const cool=()=>{if(hot)hot.setStyle(PIN);hot=null;if(hotClu&&hotClu._icon)hotClu._icon.classList.remove('hot');hotClu=null};
+  $('g').addEventListener('mouseover',e=>{const r=e.target.closest('.row');if(!r||!map)return;const m=byUid.get(r.dataset.uid);if(m===hot)return;cool();if(!m)return;
+    const v=layer.getVisibleParent?layer.getVisibleParent(m):m;
+    if(v&&v!==m){if(v._icon){v._icon.classList.add('hot');hotClu=v}hot=m;return}
+    m.setStyle(HOT);m.bringToFront();hot=m});
   $('g').addEventListener('mouseleave',cool);
   document.querySelectorAll('[data-view]').forEach(b=>b.addEventListener('click',()=>{const list=b.dataset.view==='list';document.body.classList.toggle('listmode',list);
     document.querySelectorAll('[data-view]').forEach(x=>x.setAttribute('aria-pressed',x===b));if(!list&&map)setTimeout(()=>map.invalidateSize(),0);renderList()}));
   apply(false);fitTo(hits.length?hits:all);renderList()})();</script>`;
-  return pageShell(`${group.name} listings`, body, `${group.listings.length} property listings in ${group.name}`, LEAFLET_CSS + LEAFLET_JS);
+  return pageShell(`${group.name} listings`, body, `${group.listings.length} property listings in ${group.name}`, LEAFLET_CSS + LEAFLET_JS + CLUSTER_ASSETS);
 }
 
 function listingPage() {
@@ -245,7 +316,7 @@ export function buildSite(listings, out, { descCap = 280 } = {}) {
   let bytes = 0; let files = 0;
   const write = (path, text) => { writeFileSync(join(out, path), text); bytes += Buffer.byteLength(text); files++; };
   for (const g of groups) {
-    write(join('data', `${stateSlug(g.code, g.country)}.json`), JSON.stringify({ code: g.code, country: g.country, name: g.name, built: new Date().toISOString(), fields: FIELDS, rows: g.listings.map((l) => row(l, descCap)) }));
+    write(join('data', `${stateSlug(g.code, g.country)}.json`), JSON.stringify({ code: g.code, country: g.country, name: g.name, built: new Date().toISOString(), fields: FIELDS, urlBook: URL_BOOK, ...encodeRows(g.listings.map((l) => row(l, descCap))) }));
     write(g.href, statePage(g, marketStats(g.listings)));
   }
   write('listing.html', listingPage());
