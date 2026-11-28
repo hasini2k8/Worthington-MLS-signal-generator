@@ -95,7 +95,7 @@ export class Engine {
    * row itself stays as a tombstone so pause/resume can answer "cannot be resumed" until revoke.
    */
   expireIfDue(w) {
-    if (w && this.isExpired(w) && w.status !== 'expired') {
+    if (w && this.isExpired(w) && (w.status === 'active' || w.status === 'paused')) {
       this.store.update(w.contractId, { status: 'expired', expiredAt: this.iso(), credential: '', nextDueAt: null, pendingSourceIds: [] });
       this.store.removeSnapshot(w.contractId);
       this.log('info', 'expiry stop', { contractId: w.contractId });
@@ -105,9 +105,18 @@ export class Engine {
   // ---------- lifecycle ----------
   async assign(body) {
     const id = body?.contractId;
-    const rej = (reason) => ({ contractId: typeof id === 'string' ? id : null, status: 'rejected', reason });
+    const existing = typeof id === 'string' && id ? this.store.get(id) : null;
+    if (existing) this.expireIfDue(existing);
+    // A live watch is never replaced. A tombstone (rejected, revoked or expired) is Worthington
+    // reusing that row with a new credential: it is a new hire, including a new first run.
+    if (existing && (existing.status === 'active' || existing.status === 'paused')) return { contractId: id, status: 'accepted' };
+    if (existing) this.store.remove(id);
+    const rej = (reason) => {
+      // Remember the refusal so /pause and /resume can answer "cannot be paused" (spec), not 404.
+      if (typeof id === 'string' && id) this.store.put(this.tombstone(id, 'rejected', { userId: typeof body?.userId === 'string' ? body.userId : null, rejectedReason: reason }));
+      return { contractId: typeof id === 'string' ? id : null, status: 'rejected', reason };
+    };
     if (typeof id !== 'string' || !id || typeof body.userId !== 'string' || !body.userId || !body.subject?.kind) return rej('invalid assign body');
-    if (this.store.get(id)) return { contractId: id, status: 'accepted' }; // never replaces what is stored
 
     const s = validateSubject(body.subject, { hasProvider: (p) => this.hasProvider(p) });
     if (!s.ok) return rej(s.reason);
@@ -149,9 +158,25 @@ export class Engine {
     return { ...c, ...(address.addressLine2 && !c.addressLine2 && { addressLine2: address.addressLine2 }), ...(address.line && { line: address.line }) };
   }
 
+  /** A row with no credential, due time or snapshots, kept only so later calls get the spec's answers. */
+  tombstone(contractId, status, extra = {}) {
+    return { contractId, status, credential: '', nextDueAt: null, pendingSourceIds: [], scrapeRunning: false, [`${status}At`]: this.iso(), ...extra };
+  }
+
+  /**
+   * Spec: drop the credential, due time and per-contract snapshots (shared cache stays). The row is
+   * kept as a "revoked" tombstone so /pause, /resume, /scrape and /messages answer 400, not 404. An
+   * already expired watch stays "expired". A rejected tombstone is simply dropped.
+   */
   revoke(contractId) {
-    if (this.store.get(contractId)) {
-      this.store.remove(contractId);
+    const w = this.store.get(contractId);
+    if (w) {
+      this.expireIfDue(w);
+      this.store.removeSnapshot(contractId);
+      if (w.status === 'active' || w.status === 'paused') {
+        const { contractId: _, credential, ...rest } = w;
+        this.store.put({ ...rest, ...this.tombstone(contractId, 'revoked') });
+      } else if (w.status === 'rejected') this.store.remove(contractId);
       this.log('info', 'revoke', { contractId });
     }
     return { contractId, status: 'revoked' };
@@ -364,7 +389,8 @@ export class Engine {
         if (rec.missRetrievedAt !== page.retrievedAt) { rec.missCount = (rec.missCount ?? 0) + 1; rec.missRetrievedAt = page.retrievedAt; }
         if (rec.missCount >= 2) leftReason = 'not_found';
       }
-      if (leftReason) items.push({ candidates: ['listing_removed'], listing: rec.snapshot, leftReason, commit: removed(key, leftReason) });
+      // Spec: for listing_removed both listing and previous are the last good snapshot.
+      if (leftReason) items.push({ candidates: ['listing_removed'], listing: rec.snapshot, previous: rec.snapshot, leftReason, commit: removed(key, leftReason) });
     }
 
     const counts = { seen: sale.length, leasesDropped, inSet: inSet.length, crossListingsMerged: boardCopies - inSet.length, submitted: 0, duplicates: 0, skipped: 0, failures: 0, unsent: 0 };
@@ -512,7 +538,8 @@ export class Engine {
     const watches = {};
     let oldest = null;
     for (const w of this.store.all()) {
-      const k = `${w.subject.kind}:${this.isExpired(w) ? 'expired' : w.status}`;
+      const live = w.status === 'active' || w.status === 'paused';
+      const k = `${w.subject?.kind ?? 'unknown'}:${live && this.isExpired(w) ? 'expired' : w.status}`;
       watches[k] = (watches[k] ?? 0) + 1;
       if (w.lastSuccessAt && (!oldest || w.lastSuccessAt < oldest)) oldest = w.lastSuccessAt;
     }

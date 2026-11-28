@@ -11,6 +11,7 @@ import { createHttpServer } from '../src/signal/server.js';
 import { createFixtureAdapter } from '../src/signal/adapters/fixture.js';
 import { toSnapshot, createRealtorCaAdapter, parseRealtorAddress, lotSqft } from '../src/signal/adapters/realtorCaApify.js';
 import { addressKey } from '../src/signal/subject.js';
+import { makeSourceId } from '../src/signal/diff.js';
 import { loadConfig } from '../src/signal/config.js';
 import { createSignalsStub } from '../scripts/stub-signals.js';
 
@@ -148,9 +149,65 @@ test('revoke is idempotent and later submits are refused', async () => {
     assert.equal((await g.call('/revoke', {})).status, 400);
     await g.engine.assign(addressHire());
     assert.equal((await g.call('/revoke', { contractId: 'c-addr' })).body.status, 'revoked');
-    assert.equal(g.store.get('c-addr'), null);
-    assert.equal((await g.call('/scrape', { contractId: 'c-addr' })).status, 404);
+    const w = g.store.get('c-addr');
+    assert.deepEqual([w.status, w.credential, w.nextDueAt], ['revoked', '', null], 'credential and due time dropped');
+    assert.equal((await g.call('/revoke', { contractId: 'c-addr' })).body.status, 'revoked', 'repeat revoke is safe');
+    // Spec tables: a revoked contract is "not active" / "cannot be paused|resumed" (400), not "not watched" (404).
+    assert.deepEqual(await g.call('/scrape', { contractId: 'c-addr' }), { status: 400, body: { error: 'Contract is not active' } });
+    assert.deepEqual(await g.call('/messages', { contractId: 'c-addr', listingId: 'TREB:X1' }), { status: 400, body: { error: 'Contract is not active' } });
+    assert.deepEqual(await g.call('/pause', { contractId: 'c-addr' }), { status: 400, body: { error: 'Contract cannot be paused' } });
+    assert.deepEqual(await g.call('/resume', { contractId: 'c-addr' }), { status: 400, body: { error: 'Contract cannot be resumed' } });
+    assert.deepEqual(await g.call('/scrape', { contractId: 'never-watched' }), { status: 404, body: { error: 'Contract is not watched' } });
+    assert.deepEqual(await g.call('/pause', { contractId: 'never-watched' }), { status: 404, body: { error: 'Contract is not watched' } });
   } finally { g.close(); }
+});
+
+test('re-hire of a revoked, expired or rejected row is a fresh watch with a new first run', async () => {
+  const g = await setup({ listings: [L()] });
+  try {
+    // rejected, then the same row assigned again with a valid body
+    assert.equal((await g.engine.assign(addressHire({ subject: { kind: 'property_address', provider: 'mls', address: { houseNumber: '1' } } }))).status, 'rejected');
+    assert.deepEqual(await g.call('/pause', { contractId: 'c-addr' }), { status: 400, body: { error: 'Contract cannot be paused' } }, 'never accepted');
+    assert.deepEqual(await g.engine.assign(addressHire()), { contractId: 'c-addr', status: 'accepted' });
+    assert.equal(g.store.get('c-addr').status, 'active');
+    await g.run('c-addr');
+    assert.deepEqual(g.signals().map((s) => s.eventType), ['property_baseline']);
+
+    // revoked row reused: new credential, baseline again
+    g.engine.revoke('c-addr');
+    assert.equal((await g.engine.assign(addressHire({ credential: 'cred-2' }))).status, 'accepted');
+    assert.deepEqual([g.store.get('c-addr').status, g.store.get('c-addr').credential, g.store.get('c-addr').firstRunCompleted], ['active', 'cred-2', false]);
+    await g.run('c-addr');
+    assert.deepEqual(g.signals().map((s) => [s.eventType, s.credential]).at(-1), ['property_baseline', 'cred-2']);
+
+    // expired (generator noticed before Worthington revoked); revoke keeps it expired; re-hire works
+    g.engine.revoke('c-addr');
+    await g.engine.assign(addressHire({ credential: 'cred-3', expiresAt: new Date(g.clock.t + DAY).toISOString() }));
+    g.clock.t += 2 * DAY;
+    assert.equal(g.engine.startScrape('c-addr').state, 'inactive');
+    assert.equal(g.engine.revoke('c-addr').status, 'revoked');
+    assert.equal(g.store.get('c-addr').status, 'expired', 'an already expired contract stays expired on revoke');
+    assert.equal((await g.engine.assign(addressHire({ credential: 'cred-4' }))).status, 'accepted');
+    await g.run('c-addr');
+    assert.deepEqual(g.signals().map((s) => [s.eventType, s.credential]).at(-1), ['property_baseline', 'cred-4']);
+
+    // a live watch is still never replaced by a second assign
+    assert.equal((await g.engine.assign(addressHire({ credential: 'cred-5' }))).status, 'accepted');
+    assert.equal(g.store.get('c-addr').credential, 'cred-4');
+    assert.deepEqual(Object.keys(g.engine.snapshotMetrics().watches), ['property_address:active']);
+  } finally { g.close(); }
+});
+
+test('sourceId stays within 512 characters and keeps its changeKey for very long addresses', () => {
+  const longKey = `property_address|CA|ON|${'c'.repeat(100)}|${'s'.repeat(200)}|${'9'.repeat(32)}|${'u'.repeat(200)}`;
+  const a = makeSourceId({ provider: 'mls', propertyKey: longKey, eventType: 'price_change', key: 'aaaaaaaaaaaaaaaa' });
+  const b = makeSourceId({ provider: 'mls', propertyKey: longKey, eventType: 'price_change', key: 'bbbbbbbbbbbbbbbb' });
+  assert.ok(a.length <= 512 && b.length <= 512);
+  assert.notEqual(a, b);
+  assert.ok(a.endsWith(':price_change:aaaaaaaaaaaaaaaa'));
+  const other = makeSourceId({ provider: 'mls', propertyKey: `${longKey}x`, eventType: 'price_change', key: 'aaaaaaaaaaaaaaaa' });
+  assert.notEqual(a, other, 'different long keys stay distinct');
+  assert.equal(makeSourceId({ provider: 'mls', board: 'TREB', mlsNumber: 'X1', eventType: 'listing_new', key: 'k' }), 'mls:TREB:X1:listing_new:k');
 });
 
 // ---------------------------------------------------------------- pause / resume / expiry
@@ -400,6 +457,7 @@ test('removals need two complete misses; failures never remove; board sold is a 
     assert.equal(removed.eventType, 'listing_removed');
     assert.equal(removed.leftReason, 'not_found');
     assert.equal(removed.listing.mlsNumber, 'F');
+    assert.equal(removed.previous?.mlsNumber, 'F', 'previous is the last good snapshot on listing_removed');
 
     keep.listingStatus = 'sold'; keep.listingStatusRaw = 'Sold';
     await week();

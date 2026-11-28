@@ -66,7 +66,22 @@ export function priorityFor(eventType, diff) {
   return 'normal';
 }
 
-/** {provider}:{board or "na"}:{mlsNumber or propertyKey}:{eventType}:{changeKey} */
+export const SOURCE_ID_MAX = 512;
+
+/**
+ * {provider}:{board or "na"}:{mlsNumber or propertyKey}:{eventType}:{changeKey}, at most 512 characters.
+ * A long propertyKey (long street + unit, no MLS number) is shortened in the middle segment and
+ * ends in a hash of the full key, so the changeKey at the end is never cut off (cutting it would
+ * make two different events share one sourceId and the second be swallowed as a duplicate).
+ */
 export function makeSourceId({ provider, board, mlsNumber, propertyKey, eventType, key }) {
-  return `${provider}:${board || 'na'}:${mlsNumber || propertyKey}:${eventType}:${key}`.slice(0, 512);
+  const head = `${provider}:${board || 'na'}:`;
+  const tail = `:${eventType}:${key}`;
+  let mid = String(mlsNumber || propertyKey);
+  const room = SOURCE_ID_MAX - head.length - tail.length;
+  if (mid.length > room) {
+    const h = `~${sha256(mid).slice(0, 16)}`;
+    mid = `${mid.slice(0, Math.max(0, room - h.length))}${h}`;
+  }
+  return `${head}${mid}${tail}`.slice(0, SOURCE_ID_MAX);
 }

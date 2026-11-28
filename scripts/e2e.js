@@ -92,7 +92,11 @@ try {
   check('/scrape while paused → 400 Contract is not active', (await call('/scrape', { contractId: 'e2e-nb' })).body?.error === 'Contract is not active');
   check('/resume → active', (await call('/resume', { contractId: 'e2e-nb' })).body?.status === 'active');
   check('/revoke → revoked', (await call('/revoke', { contractId: 'e2e-nb' })).body?.status === 'revoked');
-  check('/scrape after revoke → 404', (await call('/scrape', { contractId: 'e2e-nb' })).status === 404);
+  check('/scrape after revoke → 400 Contract is not active', await (async () => {
+    const r = await call('/scrape', { contractId: 'e2e-nb' });
+    return r.status === 400 && r.body?.error === 'Contract is not active';
+  })());
+  check('/scrape for a contract never watched → 404', (await call('/scrape', { contractId: 'e2e-never' })).status === 404);
 
   const metrics = await (await fetch(`${base}/metrics`, { headers: { Authorization: `Bearer ${SECRET}` } })).json();
   check('metrics count the accepted submits', (metrics.submits?.['201'] ?? 0) >= 4, JSON.stringify(metrics.submits));
