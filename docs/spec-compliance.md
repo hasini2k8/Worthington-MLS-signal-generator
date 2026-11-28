@@ -139,6 +139,9 @@ Each line names where the requirement lives and the test that covers it (`test/s
 | Cross-board merge: one signal per home instead of one per board listing (`MLS_MERGE_CROSS_LISTINGS=true`). In the live Hamilton read, 88 board listings were 60 homes | **off**, which matches the spec's one signal per listing |
 | Tiling dense areas so a busy 3 km circle reads completely instead of failing at the 500-listing cap | on; when even the smallest tile is full, the read is still marked incomplete |
 | `GET /metrics` (Bearer), generator-local | on |
+| Geocodio geocoder (`GEOCODER=geocodio`, `GEOCODIO_API_KEY`): stores canonical addresses, only precise hits count | off until a geocoder is chosen |
+| Opening-inventory cap (`MLS_MAX_INVENTORY`): a neighbourhood above the cap sends nothing, is flagged `inventoryTooLarge`, and goes out once it fits | **off** (0), as the contract has no cap |
+| CI: unit tests, end-to-end and the acceptance run against the Worthington copy on every push (`.github/workflows/test.yml`) | on |
 
 ## Not on the generator side ⏳
 
