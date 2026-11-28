@@ -6,7 +6,7 @@ import { Engine } from './engine.js';
 import { createSubmitter } from './submit.js';
 import { createHttpServer } from './server.js';
 import { startScheduler } from './scheduler.js';
-import { nullGeocoder, nominatimGeocoder } from './geo.js';
+import { nullGeocoder, nominatimGeocoder, geocodioGeocoder } from './geo.js';
 import { createRealtorCaAdapter } from './adapters/realtorCaApify.js';
 import { createFixtureAdapter } from './adapters/fixture.js';
 import { loadConfig } from './config.js';
@@ -31,12 +31,15 @@ const realtorCa = createRealtorCaAdapter({ log, maxListings: config.realtorCa.ma
 adapters.set(realtorCa.id, realtorCa);
 if (config.fixtureFile) { const f = createFixtureAdapter({ file: config.fixtureFile }); adapters.set(f.id, f); }
 
-const geocoder = config.geocoder === 'nominatim' ? nominatimGeocoder({ userAgent: config.geocoderUserAgent }) : nullGeocoder;
+const geocoder = config.geocoder === 'nominatim' ? nominatimGeocoder({ userAgent: config.geocoderUserAgent })
+  : config.geocoder === 'geocodio' ? geocodioGeocoder({ apiKey: config.geocodioApiKey })
+    : nullGeocoder;
 const store = new Store({ watchFile: config.watchFile, snapshotDir: config.snapshotDir, cacheTtlMs: config.cacheTtlMs });
 const engine = new Engine({
   store, adapters, defaultAdapterId: config.defaultAdapter, geocoder, submit: createSubmitter({ apiBaseUrl: config.apiBaseUrl }), log,
   // Spec default: one signal per board listing. "true" sends one per home instead (see crosslist.js).
   mergeCrossListings: config.mergeCrossListings,
+  maxInventory: config.maxInventory,
 });
 const server = createHttpServer({ engine, assignSecret: config.assignSecret, log });
 server.listen(config.port, () => log('info', 'listening', {

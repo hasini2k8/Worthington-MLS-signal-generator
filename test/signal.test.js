@@ -810,3 +810,52 @@ test('realtor.ca adapter maps Apify output into ListingSnapshot', async () => {
   assert.equal(page.complete, false, 'hit the maxListings cap -> cannot swear complete');
   await assert.rejects(adapter.findListings({ kind: 'property_address', address: { houseNumber: '1', streetName: 'X', city: 'Y' } }, {}), /no coordinates/);
 });
+
+// ---------------------------------------------------------------- geocodio + inventory cap
+
+test('geocodio geocoder: precise hits become canonical addresses; anything else is null', async () => {
+  const { geocodioGeocoder } = await import('../src/signal/geo.js');
+  assert.throws(() => geocodioGeocoder({}), /GEOCODIO_API_KEY/);
+  let seenUrl = null;
+  const answer = (body, ok = true) => async (u) => { seenUrl = new URL(u); return { ok, json: async () => body }; };
+  const hit = { results: [{ accuracy_type: 'rooftop', location: { lat: 43.2557, lng: -79.8711 },
+    address_components: { number: '123', formatted_street: 'Main Street West', city: 'Hamilton', state: 'ON', zip: 'L8P 1A1', country: 'CA' } }] };
+  const g = geocodioGeocoder({ apiKey: 'k', fetchImpl: answer(hit) });
+  const c = await g.canonicalize({ houseNumber: '123', streetName: 'Main St W', city: 'Hamilton', province: 'ON', addressLine2: '4' });
+  assert.deepEqual(c, { houseNumber: '123', streetName: 'Main Street West', addressLine2: '4', city: 'Hamilton', province: 'ON', postalCode: 'L8P 1A1', country: 'CA', lat: 43.2557, lng: -79.8711 });
+  assert.equal(seenUrl.searchParams.get('street'), '123 Main St W');
+  assert.equal(seenUrl.searchParams.get('country'), 'Canada');
+  assert.equal(seenUrl.searchParams.get('state'), 'ON');
+  const street = { results: [{ ...hit.results[0], accuracy_type: 'street_center' }] };
+  assert.equal(await geocodioGeocoder({ apiKey: 'k', fetchImpl: answer(street) }).canonicalize({ houseNumber: '1', streetName: 'X', city: 'Y' }), null, 'street-level is not precise');
+  assert.equal(await geocodioGeocoder({ apiKey: 'k', fetchImpl: answer({}, false) }).canonicalize({ houseNumber: '1', streetName: 'X', city: 'Y' }), null, 'HTTP error');
+  assert.equal(await geocodioGeocoder({ apiKey: 'k', fetchImpl: async () => { throw new Error('down'); } }).canonicalize({ houseNumber: '1', streetName: 'X', city: 'Y' }), null, 'network error');
+});
+
+test('inventory cap: a too-large opening inventory sends nothing, is flagged, and goes out once it fits', async () => {
+  const g = await setup({ listings: [L(), L({ mlsNumber: 'X2', address: { houseNumber: '8' } })] });
+  try {
+    g.engine.maxInventory = 1;
+    await g.engine.assign(nbHire());
+    await g.run('c-nb');
+    assert.equal(g.signals().length, 0, 'no flood, no partial inventory');
+    assert.equal(g.store.get('c-nb').inventoryTooLarge, 2);
+    assert.equal(g.store.get('c-nb').firstRunCompleted, false);
+    assert.equal(g.engine.snapshotMetrics().inventoryTooLarge, 1);
+    g.engine.maxInventory = 5;
+    g.clock.t += 8 * DAY;
+    await g.run('c-nb');
+    assert.deepEqual(g.signals().map((s) => s.eventType), ['listing_inventory', 'listing_inventory']);
+    assert.equal(g.store.get('c-nb').inventoryTooLarge, null, 'flag cleared');
+    assert.ok(g.store.get('c-nb').firstRunCompleted);
+  } finally { g.close(); }
+});
+
+test('config: geocodio needs a key; the inventory cap must be 0 or a positive integer', () => {
+  const ok = { API_BASE_URL: 'https://w.example', SIGNAL_GENERATOR_ASSIGN_SECRET: 'x'.repeat(32), REALTOR_CA_APIFY_TOKEN: 't' };
+  assert.ok(loadConfig({ ...ok, GEOCODER: 'geocodio' }).errors.some((e) => /GEOCODIO_API_KEY/.test(e)));
+  assert.deepEqual(loadConfig({ ...ok, GEOCODER: 'geocodio', GEOCODIO_API_KEY: 'k' }).errors, []);
+  assert.equal(loadConfig(ok).config.maxInventory, 0, 'off by default');
+  assert.ok(loadConfig({ ...ok, MLS_MAX_INVENTORY: '-1' }).errors.some((e) => /MLS_MAX_INVENTORY/.test(e)));
+  assert.equal(loadConfig({ ...ok, MLS_MAX_INVENTORY: '1000' }).config.maxInventory, 1000);
+});

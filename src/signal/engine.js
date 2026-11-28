@@ -67,6 +67,8 @@ export class Engine {
       // Off by default: the spec sends one signal per listing, and a cross-board copy is its own
       // listing (own board + MLS number). MLS_MERGE_CROSS_LISTINGS=true turns merging on.
       mergeCrossListings: false,
+      // Opening-inventory cap for very dense circles: 0 = no cap, which is what the contract says.
+      maxInventory: 0,
       baselineCapBytes: 200 * 1024,
       scrapeTimeoutMs: 45 * 60e3,
       now: () => Date.now(),
@@ -321,6 +323,20 @@ export class Engine {
     if (this.mergeCrossListings) inSet = mergeCrossListings(inSet, snap, outside);
     const seen = new Set(inSet.map((l) => l.listingKey));
     const firstRun = !w.firstRunCompleted;
+
+    // Optional safety cap (open decision, off by default): a neighbourhood whose opening inventory
+    // is larger than maxInventory sends nothing rather than a flood or a partial inventory. The
+    // watch is flagged for staff to narrow, and the inventory goes out on a later run that fits.
+    if (firstRun && kind === 'neighbourhood' && this.maxInventory > 0) {
+      if (inSet.length > this.maxInventory) {
+        this.store.update(id, { inventoryTooLarge: inSet.length });
+        this.metrics.inventoryTooLarge = (this.metrics.inventoryTooLarge ?? 0) + 1;
+        this.log('warn', 'inventory too large', { contractId: id, listings: inSet.length, cap: this.maxInventory });
+        this.store.saveSnapshot(id, snap); // keeps first-seen dates only; no listing is marked sent
+        return { counts: { seen: sale.length, leasesDropped, inSet: inSet.length, submitted: 0, duplicates: 0, skipped: inSet.length, failures: 0, unsent: 0 }, failures: 0, firstRunDone: false };
+      }
+      if (w.inventoryTooLarge) this.store.update(id, { inventoryTooLarge: null });
+    }
 
     let ambiguous = !!w.ambiguousAddress;
     const units = [...new Set(inSet.map((l) => l.address?.addressLine2?.trim().toLowerCase()).filter(Boolean))];
