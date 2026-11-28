@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // MLS generator CLI. Run `node src/cli.js help` for usage.
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { spawnSync } from 'node:child_process';
@@ -9,8 +9,9 @@ import { mapUs } from './adapters/us.js';
 import { runActor, runItems } from './apify.js';
 import { openDb, closeDb, upsert, query, getListing, getHistory, stats } from './db.js';
 import { findComps } from './comps.js';
-import { listingSheet, indexPage, fileName, money } from './generate/sheet.js';
+import { listingSheet, indexPage, directoryPage, statePageName, STATE_NAMES, fileName, money } from './generate/sheet.js';
 import { toCsv, toJson } from './generate/export.js';
+import { buildSite } from './generate/site.js';
 
 if (existsSync('.env')) process.loadEnvFile('.env');
 
@@ -23,6 +24,7 @@ const HELP = `mls-generator
   stats                        Counts and average price by country/source/status
   comps <mls#|uid> [--radius 2 --months 12 --limit 10 --active]
   sheets [filters] [--out output/sheets]   Generate HTML listing sheets + index.html
+  site [filters] [--out output/site]       Data-driven site for big sets: states, data files, one listing page
   export --format csv|json [filters] [--out output/listings.csv]
 
   filters: --country CA|US --status Active|Sold|Pending|ForRent --city <text>
@@ -35,7 +37,7 @@ const { positionals, values: o } = parseArgs({
     source: { type: 'string' }, country: { type: 'string' }, status: { type: 'string' }, city: { type: 'string' },
     'min-price': { type: 'string' }, 'max-price': { type: 'string' }, 'min-beds': { type: 'string' }, limit: { type: 'string' },
     radius: { type: 'string' }, months: { type: 'string' }, active: { type: 'boolean' },
-    format: { type: 'string', default: 'csv' }, out: { type: 'string' }, config: { type: 'string', default: 'config/sources.json' },
+    format: { type: 'string', default: 'csv' }, out: { type: 'string' }, 'from-raw': { type: 'string' }, config: { type: 'string', default: 'config/sources.json' },
   },
 });
 const [cmd, arg] = positionals;
@@ -82,8 +84,33 @@ const compsFor = async (db, l) => findComps(l, await query(db, { country: l.coun
   radiusKm: Number(o.radius) || 2, monthsBack: Number(o.months) || 12, limit: Number(o.limit) || 10, includeActive: o.active,
 });
 
+/**
+ * Listings straight from saved scrape files (data/raw/*.json), oldest first so the newest copy of a
+ * listing wins. Each file is mapped with the adapter of the scrape job that wrote it. Unreadable
+ * (still being written) files are skipped.
+ */
+function listingsFromRaw(dir) {
+  const files = readdirSync(dir).filter((f) => f.endsWith('.json'))
+    .map((f) => ({ f, t: statSync(join(dir, f)).mtimeMs })).sort((a, b) => a.t - b.t);
+  const { jobs = [] } = existsSync(o.config) ? JSON.parse(readFileSync(o.config, 'utf8')) : {};
+  const byUid = new Map();
+  let skipped = 0;
+  for (const { f } of files) {
+    let items;
+    try { items = JSON.parse(readFileSync(join(dir, f), 'utf8')); } catch { skipped++; continue; }
+    if (!Array.isArray(items)) continue;
+    // Raw files are named <job>-...json; the job in config/sources.json says which adapter maps it.
+    const job = jobs.filter((j) => f.startsWith(`${j.name}-`)).sort((a, b) => b.name.length - a.name.length)[0];
+    const map = (job?.source ?? (/realtor[-_]?ca/i.test(f) ? 'ca' : 'us')) === 'ca' ? mapRealtorCa : mapUs;
+    for (const item of items) { try { const l = map(item); byUid.set(l.uid, l); } catch { /* unrecognised record */ } }
+  }
+  if (skipped) console.error(`Skipped ${skipped} unreadable file(s) in ${dir}.`);
+  return [...byUid.values()];
+}
+
 async function main() {
-  const db = cmd && cmd !== 'help' ? await openDb() : null;
+  // site --from-raw reads saved scrape files instead of the database (e.g. while a scrape holds it).
+  const db = cmd && cmd !== 'help' && !(cmd === 'site' && o['from-raw']) ? await openDb() : null;
   try { await run(db); } finally { await closeDb(db); }
 }
 
@@ -98,6 +125,22 @@ async function run(db) {
         if (job.disabled) { console.error(`Skipping ${job.name} (disabled)`); continue; }
         const rawPath = join('data/raw', `${job.name}-${Date.now()}.json`);
         let items;
+        if (job.runner === 'homeharvest' && job.markets) {
+          // One HomeHarvest run per market; each market is stored as soon as it arrives, so a
+          // failure (rate limit, bad location) costs only that market.
+          const { markets } = JSON.parse(readFileSync(job.markets, 'utf8'));
+          const failed = [];
+          for (const [i, m] of markets.entries()) {
+            console.error(`[${i + 1}/${markets.length}] ${job.name}: ${m.location}`);
+            try {
+              const got = runHomeHarvest({ ...job.input, location: m.location }, join('data/raw', `${job.name}-${m.state}-${Date.now()}.json`));
+              await ingest(db, got, job.source);
+            } catch (e) { failed.push(m.location); console.error(`  skipped ${m.location}: ${e.message}`); }
+            if (i < markets.length - 1) await new Promise((r) => setTimeout(r, Number(process.env.HOMEHARVEST_PAUSE_MS ?? 3000)));
+          }
+          console.error(`${job.name}: ${markets.length - failed.length}/${markets.length} markets stored${failed.length ? `; failed: ${failed.join('; ')}` : ''}`);
+          continue;
+        }
         if (job.runner === 'homeharvest') {
           console.error(`Running ${job.name} (HomeHarvest, free)…`);
           items = runHomeHarvest(job.input, rawPath);
@@ -127,14 +170,49 @@ async function run(db) {
       const out = o.out ?? 'output/sheets';
       mkdirSync(out, { recursive: true });
       const listings = await query(db, filters());
-      for (const l of listings) writeFileSync(join(out, fileName(l)), listingSheet(l, { comps: await compsFor(db, l), history: await getHistory(db, l.uid) }));
-      writeFileSync(join(out, 'index.html'), indexPage(listings));
+      // Comps candidates: load each country once, not once per listing (thousands of sheets).
+      const pools = new Map();
+      const compsFrom = async (l) => {
+        if (!pools.has(l.country)) pools.set(l.country, await query(db, { country: l.country }));
+        return findComps(l, pools.get(l.country), { radiusKm: Number(o.radius) || 2, monthsBack: Number(o.months) || 12, limit: Number(o.limit) || 10, includeActive: o.active });
+      };
+      // Several states: index.html lists the states, each state gets its own register page,
+      // and each sheet links back to its state. One state: a single register, as before.
+      const byState = new Map();
+      for (const l of listings) { const k = l.stateOrProvince || 'Other'; if (!byState.has(k)) byState.set(k, []); byState.get(k).push(l); }
+      const multi = byState.size > 1;
+      const nameOf = (code) => STATE_NAMES[code] ?? code;
+      for (const l of listings) {
+        const back = multi ? { href: statePageName(l.stateOrProvince || 'Other'), label: nameOf(l.stateOrProvince || 'Other') } : undefined;
+        writeFileSync(join(out, fileName(l)), listingSheet(l, { comps: await compsFrom(l), history: await getHistory(db, l.uid), ...(back && { back }) }));
+      }
+      if (multi) {
+        const groups = [...byState.entries()].map(([code, ls]) => ({ code, name: nameOf(code), href: statePageName(code), listings: ls }))
+          .sort((a, b) => a.name.localeCompare(b.name));
+        for (const g of groups) writeFileSync(join(out, g.href), indexPage(g.listings, { title: g.name, back: { href: 'index.html', label: 'All states' } }));
+        writeFileSync(join(out, 'index.html'), directoryPage(groups));
+        console.log(`Wrote ${groups.length} state pages.`);
+      } else writeFileSync(join(out, 'index.html'), indexPage(listings));
       // Static-hosting config so the folder can be deployed as-is (npm run deploy:preview).
       writeFileSync(join(out, 'vercel.json'), JSON.stringify({
         cleanUrls: true,
         headers: [{ source: '/(.*)', headers: [{ key: 'X-Robots-Tag', value: 'noindex' }] }],
       }, null, 2));
       console.log(`Wrote ${listings.length} sheets + index.html to ${out}/`);
+      break;
+    }
+    case 'site': {
+      // Large sets: per-state data files + one listing page (fits a static host's file/size caps).
+      const out = o.out ?? 'output/site';
+      const budget = Number(process.env.SITE_MAX_MB ?? 95) * 1024 * 1024;
+      const listings = o['from-raw'] ? listingsFromRaw(o['from-raw']) : await query(db, { ...filters(), limit: o.limit ?? 10_000_000 });
+      let r = buildSite(listings, out);
+      if (r.bytes > budget) {
+        console.error(`Site is ${(r.bytes / 1048576).toFixed(1)} MB, over ${(budget / 1048576).toFixed(0)} MB; rebuilding without descriptions.`);
+        r = buildSite(listings, out, { descCap: 0 });
+      }
+      console.log(`Wrote ${r.listings} listings across ${r.states} states: ${r.files} files, ${(r.bytes / 1048576).toFixed(1)} MB${r.descriptions ? '' : ' (descriptions dropped to fit)'} to ${out}/`);
+      if (r.bytes > budget) console.error('Still over the size budget: a Vercel Hobby CLI upload is capped at 100 MB.');
       break;
     }
     case 'export': {
