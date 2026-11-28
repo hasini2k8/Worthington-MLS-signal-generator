@@ -1,4 +1,5 @@
-# MLS scraper signal generator. No npm dependencies, so the image is the Node runtime plus src/.
+# MLS scraper signal generator. The generator uses no npm packages (pg is only for the CLI's database),
+# so the image is the Node runtime plus src/.
 #   docker build -t mls-generator .
 #   docker run --env-file .env -p 8791:8791 -v mls-data:/data mls-generator
 FROM node:22-alpine

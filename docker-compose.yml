@@ -9,5 +9,25 @@ services:
     volumes:
       - mls-data:/data      # watches.json (0600, contract credentials) + mls-snapshots/
     stop_grace_period: 75s  # a little longer than SHUTDOWN_TIMEOUT_MS
+
+  # Postgres for the MLS database used by the CLI (src/db.js). The generator above doesn't need it,
+  # so it only starts when named:   docker compose up -d db   (npm run db:up)
+  db:
+    image: postgres:17-alpine
+    profiles: ["cli"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: mls
+      POSTGRES_PASSWORD: mls     # local default; change it (and DATABASE_URL) anywhere that isn't your laptop
+      POSTGRES_DB: mls
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - mls-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mls -d mls"]
+      interval: 5s
+      retries: 10
 volumes:
   mls-data:
+  mls-pg:
