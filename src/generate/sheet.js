@@ -361,11 +361,13 @@ function marketStats(listings) {
   const cur = listings[0]?.currency ?? 'USD';
   const active = listings.filter((l) => l.status === 'Active');
   const sold = listings.filter((l) => l.status === 'Sold');
-  const soldDates = sold.map((l) => l.soldDate).filter(Boolean).sort();
+  // Ignore impossible sale dates in scraped data (before 2000 or in the future), which would
+  // otherwise turn "sold over N days" into hundreds of thousands of days.
+  const soldDates = sold.map((l) => l.soldDate).filter((d) => d && d >= '2000' && Date.parse(d) <= Date.now() + 864e5).sort();
   const days = soldDates.length ? Math.max(1, Math.round((Date.parse(soldDates.at(-1)) - Date.parse(soldDates[0])) / 864e5)) : null;
   const hidden = sold.filter(undisclosed).length;
   const cells = [
-    ['For sale', n(active.length), `${listings.filter((l) => l.status === 'Pending').length} pending`],
+    ['For sale', n(active.length), `${n(listings.filter((l) => l.status === 'Pending').length)} pending`],
     ['Median asking', compact(median(active.map((l) => l.listPrice))), `${money(median(active.map(ppsfOf)), cur)} / sq ft`],
     ['Sold', n(sold.length), days ? `over ${days} days` : ''],
     [hidden > sold.length / 2 ? 'Median sold (list†)' : 'Median sold', compact(median(sold.map(headlinePrice))), `${money(median(sold.map(ppsfOf)), cur)} / sq ft`],
@@ -516,7 +518,7 @@ const COUNTRY = { US: { name: 'United States', unit: 'states', label: 'State' },
  * Landing page with one tab per country (United States, Canada). Each tab lists that country's
  * states or provinces, linking to their registers. A country with no listings shows an empty tab.
  */
-export function directoryPage(groups, { countries = ['US', 'CA'] } = {}) {
+export function directoryPage(groups, { countries = ['US', 'CA'], top = '' } = {}) {
   const countryOf = (g) => g.country ?? g.listings[0]?.country ?? 'US';
   const codes = [...new Set([...countries, ...groups.map(countryOf)])];
   const all = groups.flatMap((g) => g.listings);
@@ -553,6 +555,7 @@ export function directoryPage(groups, { countries = ['US', 'CA'] } = {}) {
   const count = (cc) => groups.filter((g) => countryOf(g) === cc).reduce((k, g) => k + g.listings.length, 0);
   const body = `${masthead(`Updated ${date(new Date())}`)}
   <style>${DIR_CSS}</style>
+  ${top}
   <div class="tools noprint" style="margin-top:22px"><div class="tabrow"><div class="tabs" role="tablist" aria-label="Country">${codes.map((cc, i) => `<button type="button" role="tab" id="t-${cc}" data-co="${cc}" aria-controls="p-${cc}" aria-pressed="${i === 0}" aria-selected="${i === 0}">${esc(COUNTRY[cc]?.name ?? cc)}<i>${n(count(cc))}</i></button>`).join('')}</div></div></div>
   ${codes.map(panel).join('')}
   <p class="fine">Compiled from publicly available listing data. Each state or province covers its largest market and nearby listings, not the whole region. Information is believed reliable but not guaranteed. MLS® and REALTOR® are trademarks of CREA and NAR.</p>
