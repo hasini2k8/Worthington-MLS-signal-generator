@@ -1,0 +1,26 @@
+# Runs every check on each push and pull request: unit tests (embedded Postgres, no server),
+# the generator end-to-end run against a stand-in /signals, and the acceptance run against the
+# local Worthington copy. Free and offline: fixture listings only, no secrets needed.
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Unit tests
+        run: npm test
+      - name: Generator end-to-end
+        run: npm run e2e
+      - name: Acceptance against the Worthington copy
+        run: npm run acceptance
