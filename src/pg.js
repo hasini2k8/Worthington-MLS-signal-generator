@@ -4,6 +4,9 @@
 //                                     and local runs without a server (dev dependency)
 // Both expose  query(sql, params) -> rows,  tx(fn)  and  end().
 
+import { mkdirSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+
 export const DEFAULT_DATABASE_URL = 'postgresql://mls:mls@localhost:5432/mls';
 
 export async function connect(url = process.env.DATABASE_URL || DEFAULT_DATABASE_URL) {
@@ -35,7 +38,9 @@ async function connectPglite(where) {
   try { ({ PGlite } = await import('@electric-sql/pglite')); } catch {
     throw new Error('DATABASE_URL uses pglite: but @electric-sql/pglite is not installed (npm install -D @electric-sql/pglite)');
   }
-  const db = new PGlite(where === 'memory' || where === '' ? undefined : where);
+  const inMemory = where === 'memory' || where === '';
+  if (!inMemory) mkdirSync(dirname(resolve(where)), { recursive: true }); // PGlite creates the folder, not its parents
+  const db = new PGlite(inMemory ? undefined : where);
   const q = async (sql, params) => (await db.query(sql, params)).rows;
   return {
     kind: 'pglite',
