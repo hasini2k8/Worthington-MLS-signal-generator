@@ -30,6 +30,30 @@
       "input": { "location": "Austin, TX", "listingType": "for_sale", "limit": 100 }
     },
     {
+      "name": "us-all-sold",
+      "source": "us",
+      "runner": "homeharvest",
+      "markets": "config/us-markets.json",
+      "_note": "FREE: runs HomeHarvest once per market in config/us-markets.json (largest city in every state + DC). Failed markets are reported and skipped; re-run to fill them in.",
+      "input": { "listingType": "sold", "pastDays": 180, "limit": 60 }
+    },
+    {
+      "name": "us-all-for-sale",
+      "source": "us",
+      "runner": "homeharvest",
+      "markets": "config/us-markets.json",
+      "_note": "FREE: active listings for every market in config/us-markets.json.",
+      "input": { "listingType": "for_sale", "limit": 40 }
+    },
+    {
+      "name": "us-all-live",
+      "source": "us",
+      "runner": "homeharvest",
+      "markets": "config/us-markets.json",
+      "_note": "FREE: every live (for-sale) listing in each market, up to Realtor.com's 10,000-result ceiling per search. Large markets take several minutes each.",
+      "input": { "listingType": "for_sale", "limit": 10000 }
+    },
+    {
       "name": "us-sold-apify",
       "disabled": true,
       "source": "us",
