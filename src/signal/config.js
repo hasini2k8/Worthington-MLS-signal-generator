@@ -11,6 +11,7 @@ const DEFAULTS = {
   MLS_CACHE_TTL_MS: String(12 * 3600e3),
   SHUTDOWN_TIMEOUT_MS: '60000',
   GEOCODER: 'none',
+  MLS_MAX_INVENTORY: '0',
 };
 
 export function loadConfig(env = process.env) {
@@ -31,6 +32,9 @@ export function loadConfig(env = process.env) {
     realtorCa: { maxListings: int('REALTOR_CA_MAX_LISTINGS'), maxSplits: int('REALTOR_CA_MAX_SPLITS'), hasToken: !!(v('REALTOR_CA_APIFY_TOKEN') ?? v('APIFY_TOKEN')) },
     geocoder: v('GEOCODER'),
     geocoderUserAgent: v('GEOCODER_USER_AGENT'),
+    geocodioApiKey: v('GEOCODIO_API_KEY'),
+    // 0 = no cap (the contract has none); see engine.maxInventory
+    maxInventory: int('MLS_MAX_INVENTORY'),
     mergeCrossListings: v('MLS_MERGE_CROSS_LISTINGS') === 'true',
     cacheTtlMs: int('MLS_CACHE_TTL_MS'),
     shutdownTimeoutMs: int('SHUTDOWN_TIMEOUT_MS'),
@@ -54,7 +58,9 @@ export function loadConfig(env = process.env) {
   if (fixtureFile && config.defaultAdapter === 'fixture') warnings.push('running on fixture data (MLS_FIXTURE_FILE), not a live source');
   if (!Number.isInteger(config.realtorCa.maxListings) || config.realtorCa.maxListings < 10) errors.push('REALTOR_CA_MAX_LISTINGS must be an integer >= 10');
   if (!Number.isInteger(config.realtorCa.maxSplits) || config.realtorCa.maxSplits < 0 || config.realtorCa.maxSplits > 4) errors.push('REALTOR_CA_MAX_SPLITS must be 0-4');
-  if (!['none', 'nominatim'].includes(config.geocoder)) errors.push(`GEOCODER must be none or nominatim (got "${config.geocoder}")`);
+  if (!['none', 'nominatim', 'geocodio'].includes(config.geocoder)) errors.push(`GEOCODER must be none, nominatim or geocodio (got "${config.geocoder}")`);
+  if (config.geocoder === 'geocodio' && !config.geocodioApiKey) errors.push('GEOCODER=geocodio needs GEOCODIO_API_KEY');
+  if (!Number.isInteger(config.maxInventory) || config.maxInventory < 0) errors.push('MLS_MAX_INVENTORY must be 0 (no cap) or a positive integer');
   if (config.geocoder === 'nominatim' && !config.geocoderUserAgent) errors.push('GEOCODER=nominatim needs GEOCODER_USER_AGENT (OSM usage policy)');
   if (config.geocoder === 'none') warnings.push('no geocoder: address watches need address.lat/lng on the hire, and "St"/"Street" hires are not deduped');
   if (!Number.isFinite(config.cacheTtlMs) || config.cacheTtlMs < 0) errors.push('MLS_CACHE_TTL_MS must be >= 0');

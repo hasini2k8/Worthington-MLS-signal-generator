@@ -56,3 +56,42 @@ export function nominatimGeocoder({ baseUrl = 'https://nominatim.openstreetmap.o
     },
   };
 }
+
+/**
+ * Geocodio (recommended in the decision memo: results may be stored, covers Canada and the US).
+ * Structured forward geocoding; only a precise hit (rooftop, point or interpolated house number)
+ * with a house number and street counts, otherwise null and the hire keeps its own parts. The API
+ * key goes in the query string as Geocodio documents; the URL is never logged.
+ */
+export function geocodioGeocoder({ apiKey, baseUrl = 'https://api.geocod.io/v1.7', fetchImpl = fetch } = {}) {
+  if (!apiKey) throw new Error('GEOCODIO_API_KEY is required for the geocodio geocoder');
+  const PRECISE = new Set(['rooftop', 'point', 'range_interpolation', 'nearest_rooftop_match']);
+  return {
+    id: 'geocodio',
+    async canonicalize(a) {
+      const q = new URLSearchParams({ street: `${a.houseNumber} ${a.streetName}`, city: a.city, country: (a.country ?? 'CA') === 'CA' ? 'Canada' : 'USA', limit: '1', api_key: apiKey });
+      if (a.province) q.set('state', a.province);
+      if (a.postalCode) q.set('postal_code', a.postalCode);
+      let hit;
+      try {
+        const res = await fetchImpl(`${baseUrl.replace(/\/+$/, '')}/geocode?${q}`, { headers: { Accept: 'application/json' } });
+        if (!res.ok) return null;
+        [hit] = (await res.json())?.results ?? [];
+      } catch { return null; }
+      const c = hit?.address_components;
+      if (!c?.number || !(c.formatted_street || c.street) || !PRECISE.has(hit.accuracy_type)) return null;
+      const prov = c.state && /^[A-Z]{2}$/i.test(c.state) ? c.state.toUpperCase() : null;
+      return {
+        houseNumber: String(c.number),
+        streetName: c.formatted_street ?? [c.predirectional, c.street, c.suffix, c.postdirectional].filter(Boolean).join(' '),
+        ...(a.addressLine2 && { addressLine2: a.addressLine2 }),
+        city: c.city ?? a.city,
+        ...(prov && { province: prov }),
+        ...((c.zip ?? a.postalCode) && { postalCode: c.zip ?? a.postalCode }),
+        country: String(c.country ?? a.country ?? 'CA').toUpperCase().slice(0, 2),
+        lat: Number(hit.location?.lat),
+        lng: Number(hit.location?.lng),
+      };
+    },
+  };
+}
