@@ -1,20 +1,20 @@
 # MLS Generator
 
 Pulls listing data for Canada (Realtor.ca) and the US (Zillow / Redfin / Realtor.com) from Apify scrapers.
-It maps everything into one MLS-style schema and stores it in SQLite with price and status history.
+It maps everything into one MLS-style schema and stores it in Postgres with price and status history.
 From there it generates printable listing sheets, comparable-sales reports and CSV/JSON exports.
 
-It needs Node 22.13 or newer and installs nothing else (it uses the built-in `fetch` and `node:sqlite`).
+It needs Node 22.13 or newer and a Postgres database (`DATABASE_URL`). Its one runtime dependency is the `pg` driver.
 
 ```
-Apify actor (CA / US) ─► adapter (field mapping) ─► SQLite (listings + history) ─► sheets · comps · CSV/JSON
+Apify actor (CA / US) ─► adapter (field mapping) ─► Postgres (listings + history) ─► sheets · comps · CSV/JSON
 ```
 
 ## Worthington signal generator (address and neighbourhood watches)
 
 `src/signal/` implements the *MLS scraper signal generator* contract. It is an HTTP process that Worthington hires
 through `/assign`. It scrapes each watch every 7 days and submits changes with `POST {API_BASE_URL}/signals`.
-It is separate from the CLI below and doesn't use the SQLite database.
+It is separate from the CLI below and doesn't use the Postgres database. It keeps its own state in files, as the contract requires (see below).
 
 ```
 Worthington ──/assign /revoke /pause /resume /scrape /messages──► generator (:8791)
@@ -121,8 +121,10 @@ Not built here, because they belong to Worthington (spec: *Worthington changes r
 ## Quick start
 
 ```bash
-cp .env.example .env            # add APIFY_TOKEN
-npm test                        # unit + pipeline tests on sample data
+cp .env.example .env            # add APIFY_TOKEN (and DATABASE_URL if not the default)
+npm install
+npm run db:up                   # Postgres 17 in Docker on 127.0.0.1:5432 (or point DATABASE_URL at your own)
+npm test                        # unit + pipeline tests on sample data (embedded Postgres, no server needed)
 npm run demo                    # import samples -> output/sheets/index.html + output/listings.csv
 node src/cli.js scrape toronto-for-sale
 node src/cli.js sheets --country CA --status Active
@@ -141,6 +143,13 @@ node src/cli.js sheets --country CA --status Active
 | `export --format csv\|json` | Exports the unified schema. The CSV has a BOM so Excel opens it cleanly |
 
 Filters for `list`, `sheets` and `export`: `--country --status --city --source --min-price --max-price --min-beds --limit`.
+
+## Database (Postgres)
+
+The CLI connects with `DATABASE_URL` (default `postgresql://mls:mls@localhost:5432/mls`, which matches the `db` service in `docker-compose.yml`). The `listings` and `history` tables are created on first use (`src/db.js`). Column names keep the camelCase field names from `src/schema.js`, so quote them in SQL: `SELECT "mlsNumber", "listPrice" FROM listings`. `photos` and `raw` are `jsonb`.
+
+- **No server?** `DATABASE_URL=pglite:data/pgdata` runs an embedded Postgres (PGlite, a dev dependency) in that folder. The tests use `pglite:memory`. Set `TEST_DATABASE_URL` to run them against a real, throwaway server (the test truncates both tables).
+- **Coming from the SQLite version?** `npm run migrate:sqlite` (or `node scripts/sqlite-to-postgres.js path/to/mls.db`) copies `data/mls.db` into `DATABASE_URL`. It is safe to run twice.
 
 ## Canada: Realtor.ca
 
@@ -192,7 +201,7 @@ The raw scraped record is also kept in `listings.raw`, so you can re-map it late
 ## Assumptions to revisit when the spec sheet arrives
 
 - I read "MLS generator" as *build an MLS-style database plus listing sheets and comps from scraped data*. If the spec means something else, such as writing listing descriptions, producing an IDX/RESO feed, or a web app, the ingest/schema/storage layers still apply and only `src/generate/` changes.
-- Storage is SQLite. Moving to Postgres would only touch `src/db.js`.
+- The MLS database is Postgres (`src/db.js`, `src/pg.js`). The generator's watch file and snapshots stay on disk, because the contract specifies a 0600 watch file and a 0700 snapshot dir.
 - Scheduling (for example nightly re-scrapes to track price drops) isn't set up yet. Use cron, Task Scheduler or Apify Schedules with `node src/cli.js scrape all`.
 
 `samples/` holds **made-up** test records in each source's shape. They aren't real listings.
