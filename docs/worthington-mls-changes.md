@@ -167,3 +167,24 @@ Run these against a test generator (`npm run generator` with `MLS_FIXTURE_FILE=s
 ## Open decisions (Dan)
 
 Geocoder vendor; which data source and its terms; whether Worthington creates properties from neighbourhood signals; whether `priority: "low"` is deprioritized; a cap for very dense circles; changing `expiresAt` after hire.
+
+---
+
+## Checked against Worthington's code
+
+Read (not changed) from `Worthington-AI/worthington-official` at `89021471` (main, 26 Nov 2026). Worthington has no MLS or listing-signal support yet, so every change above is still needed. Three points were not in the sections above; they are marked **new**.
+
+| # | File in Worthington | Today | Change for MLS |
+|---|---|---|---|
+| 1 | `domain/src/signals/signal.ts` | `SIGNAL_TYPES = ['raw', 'linkedin', 'email']` | **new:** add `'listing'` |
+| 2 | `application/src/signals/ingest-signal.ts` → `assertAcceptedSignalType` | accepts only `raw` and `email` for every signal, before any contract check | **new:** accept `listing`, and register a listing processor beside `email-signal-processor.ts` (the listing gate of section 4, then Identify of section 5) |
+| 3 | `src/api/routes/signals.ts` → `assertContractSubmit` | requires `signalType: 'email'` and `sourceType: 'unipile'` | for an MLS contract require `listing` / `mls` (section 3) |
+| 4 | same function | when the contract has no binding, any non-null `content.contact` or `content.property` is refused: `400 property does not match contract binding` | **new:** allow the `content.property` (and `content.contact`) anchors on MLS contracts. Dan's contract has the generator fill `content.property` with the civic line on unbound address watches and neighbourhood watches, so Identify can match a property; today every such signal would be refused. The three binding ids stay `null`, which already passes. |
+| 5 | `ingest-signal.ts` → `anchorsFrom` | reads only `content.contact` and `content.property`; `content.address` is silently dropped | read `content.address` too, or have Identify match on `content.property` (the generator sends the civic line in both) |
+| 6 | `domain/src/signals/contract.ts` | `generator: 'email'`, mailbox subject only, statuses `pending / active / rejected / revoked`, no `expiresAt` | section 1: `mls`, the two MLS subjects, `paused` and `expired`, `expiresAt` |
+| 7 | `infrastructure/src/persistence/postgres/schema/signal-contracts.ts` | mailbox columns | the section 1 columns, through the repo's migration workflow (`docs/DATABASE-MIGRATIONS.md`) |
+| 8 | `infrastructure/src/generators/HttpSignalGeneratorGateway.ts` | `/messages` sends and requires `emailId`; `/scrape` sends `days` or `participants`; no pause or resume | section 6 and 7: `listingId`, `{ contractId }` scrape, `pause()` and `resume()` |
+| 9 | `src/api/routes/admin-signal-generators.ts` | hire takes only `accountId`; scrape requires `days` or contacts | section 2 hire body; scrape with no `days` for MLS; the pause and resume routes |
+| 10 | `src/server.ts` (around line 536) | one gateway from `SIGNAL_GENERATOR_BASE_URL` / `SIGNAL_GENERATOR_ASSIGN_SECRET` | section 0: a gateway per generator, picked by the contract's `generator` |
+
+**Already compatible, no change:** the `/signals` auth middleware (an unknown Bearer token is treated as a generator credential), the field limits (`content.body` 256 KB, `sourceId` 512, `sender` and `subject` 500, `sourceType` 64) and the `receivedAt` format (the generator's ISO time with milliseconds and `Z` matches). The generator needs no change for any of these ten points.
