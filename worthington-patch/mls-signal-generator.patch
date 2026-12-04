@@ -1,0 +1,3268 @@
+diff --git a/.env.example b/.env.example
+index 9a851461..9f06351e 100644
+--- a/.env.example
++++ b/.env.example
+@@ -163,6 +163,14 @@ MICROSOFT_CLIENT_SECRET=
+ # GENERATOR_WATCH_FILE=
+ # Generator uses API_BASE_URL for fetch proxy + POST /signals (same as the API process)
+ 
++# MLS scraper signal generator (its own service; it posts listing signals to API_BASE_URL/signals).
++# Unset: admin MLS hires, pause and resume answer 503. The secret must match the generator's
++# SIGNAL_GENERATOR_ASSIGN_SECRET (32+ characters).
++# SIGNAL_GENERATOR_MLS_BASE_URL=http://127.0.0.1:8792
++# SIGNAL_GENERATOR_MLS_ASSIGN_SECRET=
++# How often expired signal generator contracts are revoked (ms, default 5 minutes)
++# SIGNAL_CONTRACT_EXPIRY_INTERVAL_MS=300000
++
+ # IMAP polling interval for non-Gmail inboxes (ms)
+ IMAP_POLL_INTERVAL_MS=60000
+ # ImapFlow protocol logging to stdout (pino). Ignored when BETTERSTACK_IMAPFLOW_SOURCE_TOKEN is set.
+diff --git a/admin/src/pages/Signals.tsx b/admin/src/pages/Signals.tsx
+index 7e6be79a..7fc02a1a 100644
+--- a/admin/src/pages/Signals.tsx
++++ b/admin/src/pages/Signals.tsx
+@@ -17,6 +17,20 @@ interface SignalRow {
+   createdAt: string;
+ }
+ 
++interface ListingSummary {
++  eventType: string;
++  priority: string | null;
++  address: string | null;
++  listingKey: string | null;
++  board: string | null;
++  listingStatus: string | null;
++  listPrice: number | null;
++  soldPrice: number | null;
++  diff: Array<{ path: string; from: unknown; to: unknown }>;
++  ambiguousAddress: boolean;
++  leftReason: string | null;
++}
++
+ interface SignalStory {
+   signalId: string;
+   userId: string;
+@@ -36,10 +50,60 @@ interface SignalStory {
+     propertyId: string | null;
+   } | null;
+   interactionExists: boolean;
++  listing?: ListingSummary | null;
+ }
+ 
+ const PAGE = 50;
+ 
++const label = (value: string) => value.replace(/_/g, ' ');
++
++function money(value: number | null): string {
++  return value == null ? 'Absent' : `$${Math.round(value).toLocaleString('en-CA')}`;
++}
++
++function changeValue(value: unknown): string {
++  if (value == null) return 'none';
++  if (typeof value === 'number') return value.toLocaleString('en-CA');
++  return typeof value === 'string' ? value : JSON.stringify(value);
++}
++
++function ListingFacts({ listing }: { listing: ListingSummary }) {
++  return (
++    <div>
++      <p className="font-medium">Listing</p>
++      <dl className="space-y-1">
++        <div><dt className="inline text-muted-foreground">Address </dt><dd className="inline">{listing.address ?? 'Absent'}</dd></div>
++        <div>
++          <dt className="inline text-muted-foreground">Event </dt>
++          <dd className="inline">{label(listing.eventType)}{listing.leftReason ? ` (${label(listing.leftReason)})` : ''}</dd>
++        </div>
++        <div><dt className="inline text-muted-foreground">Priority </dt><dd className="inline">{listing.priority ?? 'Absent'}</dd></div>
++        <div><dt className="inline text-muted-foreground">Status </dt><dd className="inline">{listing.listingStatus ? label(listing.listingStatus) : 'Absent'}</dd></div>
++        <div><dt className="inline text-muted-foreground">List price </dt><dd className="inline">{money(listing.listPrice)}</dd></div>
++        <div><dt className="inline text-muted-foreground">Sold price </dt><dd className="inline">{money(listing.soldPrice)}</dd></div>
++        <div>
++          <dt className="inline text-muted-foreground">Listing </dt>
++          <dd className="inline">{listing.listingKey ?? 'Absent'}{listing.board ? ` on ${listing.board}` : ''}</dd>
++        </div>
++      </dl>
++      {listing.ambiguousAddress ? (
++        <p className="mt-1 text-xs text-muted-foreground">
++          The watched address has more than one unit and the hire named none, so this listing may be a different unit.
++        </p>
++      ) : null}
++      {listing.diff.length > 0 ? (
++        <ul className="mt-2 list-disc space-y-1 pl-5 text-xs">
++          {listing.diff.map((change) => (
++            <li key={change.path}>
++              {change.path}: {changeValue(change.from)} → {changeValue(change.to)}
++            </li>
++          ))}
++        </ul>
++      ) : null}
++    </div>
++  );
++}
++
+ function formatWhen(iso: string): string {
+   const d = new Date(iso);
+   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
+@@ -176,6 +240,7 @@ export function Signals() {
+                   </div>
+                 </dl>
+               ) : null}
++              {story.listing ? <ListingFacts listing={story.listing} /> : null}
+               <div>
+                 <p className="font-medium">{story.hasContent ? 'Content' : 'No content'}</p>
+                 {story.sender ? <p className="text-xs text-muted-foreground">From {story.sender}</p> : null}
+diff --git a/application/src/admin/present-signal-story.listing.test.ts b/application/src/admin/present-signal-story.listing.test.ts
+new file mode 100644
+index 00000000..3441d1be
+--- /dev/null
++++ b/application/src/admin/present-signal-story.listing.test.ts
+@@ -0,0 +1,43 @@
++import { describe, expect, it } from 'vitest';
++import { summarizeListingBody } from './present-signal-story';
++
++describe('summarizeListingBody', () => {
++  const envelope = {
++    schema: 'worthington.mls_signal.v1',
++    tier: 'third_party',
++    priority: 'normal',
++    eventType: 'price_change',
++    board: 'TEST',
++    ambiguousAddress: true,
++    leftReason: null,
++    listing: {
++      listingKey: 'TEST:X1234567',
++      listingStatus: 'active',
++      listPrice: 779000,
++      address: { houseNumber: '88', streetName: 'Cedar Avenue', city: 'Hamilton', province: 'ON' },
++    },
++    diff: [{ path: 'listPrice', from: 799000, to: 779000 }],
++  };
++
++  it('reads the facts staff need from a listing envelope', () => {
++    expect(summarizeListingBody(JSON.stringify(envelope))).toEqual({
++      eventType: 'price_change',
++      priority: 'normal',
++      address: '88 Cedar Avenue, Hamilton, ON',
++      listingKey: 'TEST:X1234567',
++      board: 'TEST',
++      listingStatus: 'active',
++      listPrice: 779000,
++      soldPrice: null,
++      diff: [{ path: 'listPrice', from: 799000, to: 779000 }],
++      ambiguousAddress: true,
++      leftReason: null,
++    });
++  });
++
++  it('returns null for a body redaction left unparseable, or another schema', () => {
++    expect(summarizeListingBody('{"schema": "worthington.mls_signal.v1", [REDACTED')).toBeNull();
++    expect(summarizeListingBody(JSON.stringify({ ...envelope, schema: 'other' }))).toBeNull();
++    expect(summarizeListingBody(null)).toBeNull();
++  });
++});
+diff --git a/application/src/admin/present-signal-story.ts b/application/src/admin/present-signal-story.ts
+index 631d17ef..94d94cdf 100644
+--- a/application/src/admin/present-signal-story.ts
++++ b/application/src/admin/present-signal-story.ts
+@@ -1,4 +1,20 @@
+ import type { StaffSignalRecord } from '../ports/repositories/StaffSignalReader';
++import { LISTING_ENVELOPE_SCHEMA } from '../signals/listing-signal-processor';
++
++/** A listing signal's envelope, read for staff after redaction. */
++export interface ListingSummaryView {
++  eventType: string;
++  priority: string | null;
++  address: string | null;
++  listingKey: string | null;
++  board: string | null;
++  listingStatus: string | null;
++  listPrice: number | null;
++  soldPrice: number | null;
++  diff: Array<{ path: string; from: unknown; to: unknown }>;
++  ambiguousAddress: boolean;
++  leftReason: string | null;
++}
+ 
+ export interface SignalStoryView {
+   signalId: string;
+@@ -19,6 +35,8 @@ export interface SignalStoryView {
+     propertyId: string | null;
+   } | null;
+   interactionExists: boolean;
++  /** Listing signals only: the envelope's facts. Null for other types, or a body that no longer parses. */
++  listing: ListingSummaryView | null;
+ }
+ 
+ function statusLine(status: StaffSignalRecord['status']): string {
+@@ -40,6 +58,67 @@ function statusLine(status: StaffSignalRecord['status']): string {
+   }
+ }
+ 
++function asObject(value: unknown): Record<string, unknown> | null {
++  return value && typeof value === 'object' && !Array.isArray(value)
++    ? (value as Record<string, unknown>)
++    : null;
++}
++
++const text = (value: unknown): string | null =>
++  typeof value === 'string' && value.trim() ? value : null;
++const amount = (value: unknown): number | null =>
++  typeof value === 'number' && Number.isFinite(value) ? value : null;
++
++function addressLine(value: unknown): string | null {
++  const address = asObject(value);
++  if (!address) return null;
++  const line = text(address.line);
++  if (line) return line;
++  const street = [text(address.houseNumber), text(address.streetName)].filter(Boolean).join(' ');
++  const parts = [
++    [street, text(address.addressLine2)].filter(Boolean).join(', '),
++    text(address.city),
++    text(address.province),
++    text(address.postalCode),
++  ].filter(Boolean);
++  return parts.length > 0 ? parts.join(', ') : null;
++}
++
++/** Read the MLS listing envelope (`worthington.mls_signal.v1`) out of a stored listing body. */
++export function summarizeListingBody(body: string | null): ListingSummaryView | null {
++  if (!body) return null;
++  let envelope: Record<string, unknown> | null;
++  try {
++    envelope = asObject(JSON.parse(body));
++  } catch {
++    return null;
++  }
++  if (!envelope || envelope.schema !== LISTING_ENVELOPE_SCHEMA) return null;
++  const eventType = text(envelope.eventType);
++  if (!eventType) return null;
++  const listing = asObject(envelope.listing) ?? {};
++  const diff = Array.isArray(envelope.diff)
++    ? envelope.diff.flatMap((item) => {
++        const change = asObject(item);
++        const path = change ? text(change.path) : null;
++        return change && path ? [{ path, from: change.from ?? null, to: change.to ?? null }] : [];
++      })
++    : [];
++  return {
++    eventType,
++    priority: text(envelope.priority),
++    address: addressLine(listing.address),
++    listingKey: text(listing.listingKey),
++    board: text(envelope.board) ?? text(listing.board),
++    listingStatus: text(listing.listingStatus),
++    listPrice: amount(listing.listPrice),
++    soldPrice: amount(listing.soldPrice),
++    diff,
++    ambiguousAddress: envelope.ambiguousAddress === true,
++    leftReason: text(envelope.leftReason),
++  };
++}
++
+ /** Shape one stored signal for the staff story. Does not change the signal. */
+ export function presentSignalStory(record: StaffSignalRecord): SignalStoryView {
+   const accepted = record.status === 'accepted';
+@@ -69,5 +148,9 @@ export function presentSignalStory(record: StaffSignalRecord): SignalStoryView {
+         }
+       : null,
+     interactionExists: accepted && record.interactionId != null,
++    listing:
++      record.signalType === 'listing' && record.kind === 'content'
++        ? summarizeListingBody(record.body)
++        : null,
+   };
+ }
+diff --git a/application/src/index.ts b/application/src/index.ts
+index 3c50b886..51ce61f8 100644
+--- a/application/src/index.ts
++++ b/application/src/index.ts
+@@ -300,6 +300,10 @@ export type {
+   SignalGeneratorScrapeResult,
+   SignalGeneratorSubmitMessageInput,
+   SignalGeneratorSubmitMessageResult,
++  MlsSignalGeneratorGateway,
++  SignalGeneratorPauseResult,
++  SignalGeneratorSubmitListingInput,
++  SignalGeneratorSubmitListingResult,
+   TemplateGateway,
+   CalendarGateway,
+   VoiceGateway,
+@@ -490,6 +494,12 @@ export { SignalProcessorRegistry } from './signals/signal-processor-registry';
+ export { RawSignalProcessor } from './signals/raw-signal-processor';
+ export { EmailSignalProcessor } from './signals/email-signal-processor';
+ export { LinkedInSignalProcessor } from './signals/linkedin-signal-processor';
++export {
++  ListingSignalProcessor,
++  LISTING_ENVELOPE_SCHEMA,
++  LISTING_EVENT_TYPES,
++  listingEnvelopeProblem,
++} from './signals/listing-signal-processor';
+ export { MemorySignalContractRepository } from './signals/memory-signal-contract-repository';
+ export {
+   assignSignalContract,
+@@ -510,6 +520,18 @@ export {
+   RevokeSignalContractError,
+ } from './signals/revoke-signal-contract';
+ export type { RevokeSignalContractDeps } from './signals/revoke-signal-contract';
++export {
++  hireMlsSignalContract,
++  setMlsContractPaused,
++  expireDueSignalContracts,
++} from './signals/mls-signal-contracts';
++export type {
++  HireMlsSignalContractDeps,
++  HireMlsSignalContractResult,
++  SetMlsContractPausedDeps,
++  SetMlsContractPausedResult,
++  ExpireSignalContractsDeps,
++} from './signals/mls-signal-contracts';
+ export { issueSignalCredential, hashSignalCredential } from './signals/hash-signal-credential';
+ export type { SignalProcessor, SignalProcessContext } from './signals/signal-processor';
+ export { allowsBidirectionalChecks, latestMessageIsFromUser } from './signals/bidirectional';
+@@ -1098,7 +1120,12 @@ export {
+   type ContactPipelineRerunSkipReason,
+   type ContactPipelineStageDefinition,
+ } from './admin/contact-pipeline-stages';
+-export { presentSignalStory, type SignalStoryView } from './admin/present-signal-story';
++export {
++  presentSignalStory,
++  summarizeListingBody,
++  type ListingSummaryView,
++  type SignalStoryView,
++} from './admin/present-signal-story';
+ export {
+   rerunContactPipelineStage,
+   type RerunContactPipelineStageInput,
+diff --git a/application/src/ports/gateways/SignalGeneratorGateway.ts b/application/src/ports/gateways/SignalGeneratorGateway.ts
+index 4664c5fe..8dc801c7 100644
+--- a/application/src/ports/gateways/SignalGeneratorGateway.ts
++++ b/application/src/ports/gateways/SignalGeneratorGateway.ts
+@@ -1,12 +1,14 @@
+-import type { MailboxSubject, SignalContractBinding } from '@project/domain';
++import type { MailboxSubject, MlsSubject, SignalContractBinding } from '@project/domain';
+ 
+ export type SignalGeneratorAssignInput = {
+   contractId: string;
+   userId: string;
+   credential: string;
+-  subject: MailboxSubject;
++  subject: MailboxSubject | MlsSubject;
+   binding: SignalContractBinding;
+   interest: string[];
++  /** MLS only: when the contract expires on its own. Omitted or null: it does not. */
++  expiresAt?: Date | null;
+ };
+ 
+ export type SignalGeneratorAssignResult =
+@@ -20,7 +22,9 @@ export type SignalGeneratorRevokeResult = {
+ 
+ export type SignalGeneratorScrapeInput =
+   | { contractId: string; days: number }
+-  | { contractId: string; participants: string[] };
++  | { contractId: string; participants: string[] }
++  /** MLS: read the watched source now. */
++  | { contractId: string };
+ 
+ export type SignalGeneratorScrapeResult =
+   | { status: 'accepted'; contractId: string }
+@@ -42,3 +46,29 @@ export interface SignalGeneratorGateway {
+   enqueueScrape(input: SignalGeneratorScrapeInput): Promise<SignalGeneratorScrapeResult>;
+   submitMessage(input: SignalGeneratorSubmitMessageInput): Promise<SignalGeneratorSubmitMessageResult>;
+ }
++
++/**
++ * The generator's answer to /pause or /resume. `not_found`: it does not watch the contract.
++ * `refused`: the contract is not in a state that can be paused or resumed. A network failure throws.
++ */
++export type SignalGeneratorPauseResult =
++  | { status: 'paused' | 'active'; contractId: string }
++  | { status: 'not_found'; contractId: string }
++  | { status: 'refused'; contractId: string; reason: string };
++
++export type SignalGeneratorSubmitListingInput = {
++  contractId: string;
++  listingId: string;
++};
++
++export type SignalGeneratorSubmitListingResult =
++  | { status: 'submitted'; contractId: string; listingId: string }
++  | { status: 'duplicate'; contractId: string; listingId: string }
++  | { status: 'failed'; contractId: string; listingId: string; reason: string };
++
++/** The MLS scraper signal generator: the shared contract plus pause, resume and one-listing submit. */
++export interface MlsSignalGeneratorGateway extends SignalGeneratorGateway {
++  pause(contractId: string): Promise<SignalGeneratorPauseResult>;
++  resume(contractId: string): Promise<SignalGeneratorPauseResult>;
++  submitListing(input: SignalGeneratorSubmitListingInput): Promise<SignalGeneratorSubmitListingResult>;
++}
+diff --git a/application/src/ports/gateways/index.ts b/application/src/ports/gateways/index.ts
+index 2ab66f58..08e25f9d 100644
+--- a/application/src/ports/gateways/index.ts
++++ b/application/src/ports/gateways/index.ts
+@@ -93,6 +93,10 @@ export type {
+   SignalGeneratorScrapeResult,
+   SignalGeneratorSubmitMessageInput,
+   SignalGeneratorSubmitMessageResult,
++  MlsSignalGeneratorGateway,
++  SignalGeneratorPauseResult,
++  SignalGeneratorSubmitListingInput,
++  SignalGeneratorSubmitListingResult,
+ } from './SignalGeneratorGateway';
+ export type { TemplateGateway } from './TemplateGateway';
+ export type { CalendarGateway } from './CalendarGateway';
+diff --git a/application/src/ports/index.ts b/application/src/ports/index.ts
+index a4a0ce3c..df989f22 100644
+--- a/application/src/ports/index.ts
++++ b/application/src/ports/index.ts
+@@ -280,6 +280,10 @@ export type {
+   SignalGeneratorScrapeResult,
+   SignalGeneratorSubmitMessageInput,
+   SignalGeneratorSubmitMessageResult,
++  MlsSignalGeneratorGateway,
++  SignalGeneratorPauseResult,
++  SignalGeneratorSubmitListingInput,
++  SignalGeneratorSubmitListingResult,
+ } from './gateways/index';
+ export type { TemplateGateway } from './gateways/index';
+ export type { CalendarGateway } from './gateways/index';
+diff --git a/application/src/ports/repositories/SignalContractRepository.ts b/application/src/ports/repositories/SignalContractRepository.ts
+index 3f26570f..5aade2c3 100644
+--- a/application/src/ports/repositories/SignalContractRepository.ts
++++ b/application/src/ports/repositories/SignalContractRepository.ts
+@@ -1,6 +1,7 @@
+ import type {
+   NewSignalContract,
+   SignalContract,
++  SignalContractBinding,
+   SignalContractStatus,
+ } from '@project/domain';
+ 
+@@ -8,6 +9,9 @@ export type SignalContractUpdate = {
+   status?: SignalContractStatus;
+   credentialHash?: string;
+   rejectedReason?: string | null;
++  expiresAt?: Date | null;
++  binding?: SignalContractBinding;
++  interest?: string[];
+ };
+ 
+ export interface SignalContractRepository {
+@@ -17,4 +21,8 @@ export interface SignalContractRepository {
+   findByUserId(userId: string): Promise<SignalContract[]>;
+   findActiveByUnipileAccountId(accountId: string): Promise<SignalContract | null>;
+   findByCredentialHash(credentialHash: string): Promise<SignalContract | null>;
++  /** The user's MLS contracts on this canonical subject (`mlsSubjectKey`), any status, newest first. */
++  findMlsBySubjectKey(userId: string, subjectKey: string): Promise<SignalContract[]>;
++  /** Active or paused contracts whose `expiresAt` is at or before `now`. */
++  findDueToExpire(now: Date): Promise<SignalContract[]>;
+ }
+diff --git a/application/src/signals/assign-signal-contract.test.ts b/application/src/signals/assign-signal-contract.test.ts
+index 537ae19b..161a6571 100644
+--- a/application/src/signals/assign-signal-contract.test.ts
++++ b/application/src/signals/assign-signal-contract.test.ts
+@@ -34,7 +34,7 @@ describe('assignSignalContract', () => {
+ 
+     expect(result.assignStatus).toBe('accepted');
+     expect(result.contract.status).toBe('active');
+-    expect(result.contract.subject.accountId).toBe('acc-1');
++    expect(result.contract.subject).toMatchObject({ kind: 'mailbox', accountId: 'acc-1' });
+     expect(gateway.assign).toHaveBeenCalledOnce();
+     expect(vi.mocked(gateway.assign).mock.calls[0]![0].credential.length).toBeGreaterThan(10);
+   });
+diff --git a/application/src/signals/ingest-signal.ts b/application/src/signals/ingest-signal.ts
+index d20b201a..2d8cfe38 100644
+--- a/application/src/signals/ingest-signal.ts
++++ b/application/src/signals/ingest-signal.ts
+@@ -106,9 +106,11 @@ function optionalAnchor(value: unknown, field: string, max: number): string | nu
+ }
+ 
+ function anchorsFrom(content: Record<string, unknown>): SignalAnchors {
++  const address = optionalAnchor(content.address, 'address', SIGNAL_TEXT_MAX);
+   return {
+     contact: optionalAnchor(content.contact, 'contact', SIGNAL_TEXT_MAX),
+     property: optionalAnchor(content.property, 'property', SIGNAL_TEXT_MAX),
++    ...(address !== null ? { address } : {}),
+   };
+ }
+ 
+@@ -152,8 +154,8 @@ function parseReceivedAt(value: unknown): Date | undefined {
+   return parsed;
+ }
+ 
+-function assertAcceptedSignalType(value: unknown): 'raw' | 'email' {
+-  if (value === 'raw' || value === 'email') return value;
++function assertAcceptedSignalType(value: unknown): 'raw' | 'email' | 'listing' {
++  if (value === 'raw' || value === 'email' || value === 'listing') return value;
+   throw new IngestSignalInvalidError('signalType is not accepted');
+ }
+ 
+@@ -250,6 +252,7 @@ function validateInput(input: IngestSignalInput): void {
+       anchorsFrom({
+         contact: input.anchors.contact,
+         property: input.anchors.property,
++        address: input.anchors.address,
+       });
+       return;
+     case 'handle':
+@@ -355,14 +358,16 @@ async function redactForStorage(input: IngestSignalInput): Promise<IngestSignalI
+   }
+   const contact = rest.anchors.contact === null ? null : await redactField(rest.anchors.contact);
+   const property = rest.anchors.property === null ? null : await redactField(rest.anchors.property);
++  const address = rest.anchors.address == null ? null : await redactField(rest.anchors.address);
+   if (contact !== null) assertRedactedText(contact, 'contact');
+   if (property !== null) assertRedactedText(property, 'property');
++  if (address !== null) assertRedactedText(address, 'address');
+ 
+   return {
+     ...rest,
+     ...shared,
+     body,
+-    anchors: { contact, property },
++    anchors: { contact, property, ...(address !== null ? { address } : {}) },
+   };
+ }
+ 
+diff --git a/application/src/signals/listing-signal-processor.test.ts b/application/src/signals/listing-signal-processor.test.ts
+new file mode 100644
+index 00000000..495b00b1
+--- /dev/null
++++ b/application/src/signals/listing-signal-processor.test.ts
+@@ -0,0 +1,94 @@
++import { describe, expect, it } from 'vitest';
++import type { SignalRecord } from '@project/domain';
++import { ListingSignalProcessor, listingEnvelopeProblem } from './listing-signal-processor';
++import { SignalProcessorRegistry } from './signal-processor-registry';
++
++function envelope(overrides: Record<string, unknown> = {}): string {
++  return JSON.stringify({
++    schema: 'worthington.mls_signal.v1',
++    tier: 'third_party',
++    priority: 'normal',
++    eventType: 'price_change',
++    contract: { contractId: 'c-mls-1' },
++    listing: {
++      listingKey: 'TEST:X1234567',
++      listPrice: 749000,
++      listingAgent: { name: 'Dana Fielding', email: 'dana@example.com', phones: ['555-0100'] },
++    },
++    diff: [{ path: 'listPrice', from: 799000, to: 749000 }],
++    ...overrides,
++  });
++}
++
++function signal(body: string): SignalRecord {
++  return {
++    signalId: 'sig-1',
++    userId: 'user-1',
++    signalType: 'listing',
++    sourceType: 'mls',
++    sourceId: 'mls:TEST:X1234567:price_change:0123456789abcdef',
++    kind: 'content',
++    body,
++    sender: 'Cedar & Co Realty',
++    subject: '88 Cedar Avenue — price change',
++    receivedAt: new Date('2026-11-25T20:15:00Z'),
++    interactionId: null,
++    jobId: null,
++    status: 'pending',
++    anchors: { contact: null, property: '88 Cedar Avenue, Hamilton', address: '88 Cedar Avenue, Hamilton, ON, CA' },
++    context: null,
++    resolution: null,
++    rejectedStage: null,
++    rejectedReason: null,
++  } as SignalRecord;
++}
++
++describe('listingEnvelopeProblem', () => {
++  it('accepts a well-formed MLS envelope', () => {
++    expect(listingEnvelopeProblem(envelope())).toBeNull();
++    expect(listingEnvelopeProblem(envelope({ priority: 'low', eventType: 'listing_updated' }))).toBeNull();
++    expect(listingEnvelopeProblem(envelope({ eventType: 'listing_removed', leftReason: 'not_found' }))).toBeNull();
++  });
++
++  it('names what is wrong', () => {
++    expect(listingEnvelopeProblem('not json')).toBe('listing envelope is invalid: not JSON');
++    expect(listingEnvelopeProblem(envelope({ schema: 'other' }))).toBe('listing envelope is invalid: schema');
++    expect(listingEnvelopeProblem(envelope({ tier: 'first_party' }))).toBe('listing envelope is invalid: tier');
++    expect(listingEnvelopeProblem(envelope({ priority: 'urgent' }))).toBe('listing envelope is invalid: priority');
++    expect(listingEnvelopeProblem(envelope({ eventType: 'message' }))).toBe('listing envelope is invalid: eventType');
++    expect(listingEnvelopeProblem(envelope({ contract: null }))).toBe('listing envelope is invalid: contract');
++    expect(listingEnvelopeProblem(envelope({ listing: 'x' }))).toBe('listing envelope is invalid: listing');
++    expect(listingEnvelopeProblem(envelope({ eventType: 'listing_removed', leftReason: 'gone' }))).toBe('listing envelope is invalid: leftReason');
++  });
++});
++
++describe('ListingSignalProcessor', () => {
++  const processor = new ListingSignalProcessor();
++
++  it('passes a valid envelope to Identify with nothing resolved yet', async () => {
++    const decision = await processor.canProcess(signal(envelope()), { tenantId: 'tenant-1' });
++    expect(decision).toMatchObject({ proceed: true, resolved: { contactId: null, propertyId: null } });
++  });
++
++  it('refuses a malformed envelope with its reason', async () => {
++    const decision = await processor.canProcess(signal(envelope({ tier: 'x' })), { tenantId: 'tenant-1' });
++    expect(decision).toEqual({ proceed: false, reason: 'listing envelope is invalid: tier', facts: [] });
++  });
++
++  it('never makes the listing agent a stakeholder', async () => {
++    const decision = await processor.canProcess(signal(envelope()), { tenantId: 'tenant-1' });
++    if (!decision.proceed) throw new Error('expected proceed');
++    expect(processor.stakeholders(signal(envelope()), decision)).toEqual([]);
++  });
++
++  it('is third-party, one-way data', async () => {
++    expect(processor.bidirectional).toBe(false);
++    expect(await processor.signalIsBidirectional('s', 'c', { tenantId: 't', userId: 'u' })).toBeNull();
++  });
++
++  it('is what the registry returns for listing signals by default', () => {
++    const stub = (signalType: 'raw' | 'email' | 'linkedin') => ({ signalType }) as never;
++    const registry = new SignalProcessorRegistry({ raw: stub('raw'), email: stub('email'), linkedin: stub('linkedin') });
++    expect(registry.for('listing')).toBeInstanceOf(ListingSignalProcessor);
++  });
++});
+diff --git a/application/src/signals/listing-signal-processor.ts b/application/src/signals/listing-signal-processor.ts
+new file mode 100644
+index 00000000..d3ec75ab
+--- /dev/null
++++ b/application/src/signals/listing-signal-processor.ts
+@@ -0,0 +1,104 @@
++import type { GateDecision, ProcessableSignal, SignalRecord, SignalStakeholder } from '@project/domain';
++import { executeProcessor } from './run-signal-processor';
++import type { BidirectionalCheckContext, SignalProcessContext, SignalProcessor, SignalProcessorRun } from './signal-processor';
++
++/** Envelope schema an MLS signal generator sends in `content.body`. */
++export const LISTING_ENVELOPE_SCHEMA = 'worthington.mls_signal.v1';
++
++export const LISTING_EVENT_TYPES = [
++  'property_baseline',
++  'listing_inventory',
++  'listing_new',
++  'price_change',
++  'status_change',
++  'relisted',
++  'listing_updated',
++  'listing_removed',
++] as const;
++
++const LISTING_LEFT_REASONS = ['off_market', 'outside_radius', 'outside_filters', 'not_found'] as const;
++
++function isRecord(value: unknown): value is Record<string, unknown> {
++  return typeof value === 'object' && value !== null && !Array.isArray(value);
++}
++
++function includes<T extends string>(list: readonly T[], value: unknown): value is T {
++  return typeof value === 'string' && (list as readonly string[]).includes(value);
++}
++
++/**
++ * Why a listing envelope is unusable, or null when it is a well-formed MLS signal.
++ * Only the shape is checked here; whether a property matches is Identify's question.
++ */
++export function listingEnvelopeProblem(body: string | null): string | null {
++  let envelope: unknown;
++  try {
++    envelope = JSON.parse(body ?? '');
++  } catch {
++    return 'listing envelope is invalid: not JSON';
++  }
++  if (!isRecord(envelope)) return 'listing envelope is invalid: not an object';
++  if (envelope.schema !== LISTING_ENVELOPE_SCHEMA) return 'listing envelope is invalid: schema';
++  if (envelope.tier !== 'third_party') return 'listing envelope is invalid: tier';
++  if (envelope.priority !== 'low' && envelope.priority !== 'normal') return 'listing envelope is invalid: priority';
++  if (!includes(LISTING_EVENT_TYPES, envelope.eventType)) return 'listing envelope is invalid: eventType';
++  if (!isRecord(envelope.contract) || typeof envelope.contract.contractId !== 'string') {
++    return 'listing envelope is invalid: contract';
++  }
++  if (!isRecord(envelope.listing)) return 'listing envelope is invalid: listing';
++  if (envelope.eventType === 'listing_removed' && !includes(LISTING_LEFT_REASONS, envelope.leftReason)) {
++    return 'listing envelope is invalid: leftReason';
++  }
++  return null;
++}
++
++function processable(signal: SignalRecord): ProcessableSignal {
++  return {
++    body: signal.body ?? '',
++    sender: signal.sender,
++    subject: signal.subject,
++    receivedAt: signal.receivedAt,
++  };
++}
++
++/**
++ * MLS listing signals (`signalType: 'listing'`, from the MLS scraper signal generator).
++ * Third-party listing data: the listing agent named in the envelope is never made a stakeholder
++ * or a contact. Identify attaches the signal to a property when one matches the anchors, and
++ * rejects it otherwise; a listing never creates a property here.
++ */
++export class ListingSignalProcessor implements SignalProcessor {
++  readonly signalType = 'listing' as const;
++  /** A listing observation is a report about a property, not a two-sided exchange. */
++  readonly bidirectional = false;
++
++  async signalIsBidirectional(
++    _sourceId: string,
++    _contactId: string,
++    _ctx: BidirectionalCheckContext,
++  ): Promise<null> {
++    return null;
++  }
++
++  async canProcess(signal: SignalRecord, _ctx: SignalProcessContext): Promise<GateDecision> {
++    const problem = listingEnvelopeProblem(signal.body);
++    if (problem) return { proceed: false, reason: problem, facts: [] };
++    return {
++      proceed: true,
++      facts: [],
++      content: processable(signal),
++      resolved: { contactId: null, propertyId: null },
++    };
++  }
++
++  stakeholders(
++    _signal: SignalRecord,
++    _decision: Extract<GateDecision, { proceed: true }>,
++  ): SignalStakeholder[] {
++    return [];
++  }
++
++  async process(signal: SignalRecord, run: SignalProcessorRun): Promise<void> {
++    await executeProcessor(this, signal, run, async () => null);
++  }
++}
+diff --git a/application/src/signals/memory-signal-contract-repository.ts b/application/src/signals/memory-signal-contract-repository.ts
+index 3cf15533..c2e1cd8e 100644
+--- a/application/src/signals/memory-signal-contract-repository.ts
++++ b/application/src/signals/memory-signal-contract-repository.ts
+@@ -1,4 +1,4 @@
+-import type { NewSignalContract, SignalContract } from '@project/domain';
++import { mlsSubjectKey, type NewSignalContract, type SignalContract } from '@project/domain';
+ import type { SignalContractRepository, SignalContractUpdate } from '../ports/repositories/SignalContractRepository';
+ 
+ /** In-memory store for unit tests and local generator wiring experiments. */
+@@ -7,12 +7,13 @@ export class MemorySignalContractRepository implements SignalContractRepository
+ 
+   async insert(row: NewSignalContract): Promise<SignalContract> {
+     const now = new Date();
+-    const record: SignalContract = {
++    const record = {
+       ...row,
+       rejectedReason: row.rejectedReason ?? null,
++      expiresAt: row.expiresAt ?? null,
+       createdAt: now,
+       updatedAt: now,
+-    };
++    } as SignalContract;
+     this.byId.set(record.contractId, record);
+     return record;
+   }
+@@ -26,6 +27,9 @@ export class MemorySignalContractRepository implements SignalContractRepository
+       credentialHash: patch.credentialHash ?? existing.credentialHash,
+       rejectedReason:
+         patch.rejectedReason !== undefined ? patch.rejectedReason : existing.rejectedReason,
++      expiresAt: patch.expiresAt !== undefined ? patch.expiresAt : existing.expiresAt,
++      binding: patch.binding !== undefined ? patch.binding : existing.binding,
++      interest: patch.interest ?? existing.interest,
+       updatedAt: new Date(),
+     };
+     this.byId.set(contractId, next);
+@@ -62,4 +66,22 @@ export class MemorySignalContractRepository implements SignalContractRepository
+     }
+     return null;
+   }
++
++  async findMlsBySubjectKey(userId: string, subjectKey: string): Promise<SignalContract[]> {
++    return [...this.byId.values()]
++      .filter(
++        (row) =>
++          row.userId === userId && row.generator === 'mls' && mlsSubjectKey(row.subject) === subjectKey,
++      )
++      .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
++  }
++
++  async findDueToExpire(now: Date): Promise<SignalContract[]> {
++    return [...this.byId.values()].filter(
++      (row) =>
++        (row.status === 'active' || row.status === 'paused') &&
++        row.expiresAt !== null &&
++        row.expiresAt.getTime() <= now.getTime(),
++    );
++  }
+ }
+diff --git a/application/src/signals/mls-signal-contracts.test.ts b/application/src/signals/mls-signal-contracts.test.ts
+new file mode 100644
+index 00000000..93d131f5
+--- /dev/null
++++ b/application/src/signals/mls-signal-contracts.test.ts
+@@ -0,0 +1,131 @@
++import { describe, expect, it, vi } from 'vitest';
++import type { MlsSubject } from '@project/domain';
++import type { SignalGeneratorGateway } from '../ports/gateways/SignalGeneratorGateway';
++import { MemorySignalContractRepository } from './memory-signal-contract-repository';
++import { hashSignalCredential } from './hash-signal-credential';
++import { expireDueSignalContracts, hireMlsSignalContract } from './mls-signal-contracts';
++
++const NOW = new Date('2026-12-04T12:00:00Z');
++const circle: MlsSubject = {
++  kind: 'neighbourhood',
++  provider: 'mls',
++  centre: { lat: 43.2557, lng: -79.8711 },
++  radiusMeters: 1500,
++};
++
++function gateway(answer: Awaited<ReturnType<SignalGeneratorGateway['assign']>> | Error = { status: 'accepted', contractId: '' }) {
++  return {
++    assign: vi.fn(async (input: { contractId: string; credential: string }) => {
++      if (answer instanceof Error) throw answer;
++      return { ...answer, contractId: input.contractId };
++    }),
++    revoke: vi.fn(async (contractId: string) => ({ status: 'revoked' as const, contractId })),
++    enqueueScrape: vi.fn(),
++    submitMessage: vi.fn(),
++  } as unknown as SignalGeneratorGateway & { assign: ReturnType<typeof vi.fn>; revoke: ReturnType<typeof vi.fn> };
++}
++
++const hire = (repo: MemorySignalContractRepository, gw: SignalGeneratorGateway, body: Record<string, unknown> = {}) =>
++  hireMlsSignalContract(
++    { signalContractRepository: repo, signalGeneratorGateway: gw, now: () => NOW },
++    { userId: 'user-1', body: { generator: 'mls', subject: circle, ...body } },
++  );
++
++describe('hireMlsSignalContract', () => {
++  it('stores the credential only as its hash and sends the plaintext once', async () => {
++    const repo = new MemorySignalContractRepository();
++    const gw = gateway();
++    const result = await hire(repo, gw, { expiresAt: '2027-01-01T00:00:00Z' });
++    expect(result).toMatchObject({ kind: 'hired', assignStatus: 'accepted', contract: { status: 'active' } });
++    const sent = gw.assign.mock.calls[0]![0] as { credential: string; interest: string[]; expiresAt: Date };
++    expect(sent.expiresAt).toEqual(new Date('2027-01-01T00:00:00Z'));
++    expect(sent.interest).not.toContain('property_baseline');
++    if (result.kind !== 'hired') throw new Error('not hired');
++    expect(result.contract.credentialHash).toBe(hashSignalCredential(sent.credential));
++  });
++
++  it('marks a refusal rejected with the reason and a dead credential hash', async () => {
++    const repo = new MemorySignalContractRepository();
++    const result = await hire(repo, gateway({ status: 'rejected', contractId: '', reason: 'equivalent subject already watched' }));
++    expect(result).toMatchObject({
++      kind: 'hired',
++      assignStatus: 'rejected',
++      contract: { status: 'rejected', rejectedReason: 'equivalent subject already watched' },
++    });
++    if (result.kind === 'hired') expect(result.contract.credentialHash).toMatch(/^revoked:/);
++  });
++
++  it('stays pending when the generator is unreachable', async () => {
++    const result = await hire(new MemorySignalContractRepository(), gateway(new Error('ECONNREFUSED')));
++    expect(result).toMatchObject({ kind: 'hired', assignStatus: 'pending', contract: { status: 'pending' } });
++  });
++
++  it('reuses an expired row with a new credential, binding, interest and expiry', async () => {
++    const repo = new MemorySignalContractRepository();
++    const gw = gateway();
++    const first = await hire(repo, gw);
++    if (first.kind !== 'hired') throw new Error('not hired');
++    await repo.update(first.contract.contractId, { status: 'expired', credentialHash: 'expired:x' });
++
++    const again = await hire(repo, gw, { interest: ['listing_new'], expiresAt: '2027-06-01T00:00:00Z' });
++    expect(again).toMatchObject({
++      kind: 'hired',
++      assignStatus: 'accepted',
++      contract: { contractId: first.contract.contractId, status: 'active', interest: ['listing_new'] },
++    });
++    expect(gw.assign).toHaveBeenCalledTimes(2);
++    if (again.kind === 'hired') {
++      expect(again.contract.credentialHash).not.toBe('expired:x');
++      expect(again.contract.expiresAt).toEqual(new Date('2027-06-01T00:00:00Z'));
++    }
++  });
++
++  it('treats an active row past its expiry as reusable, not as a live watch', async () => {
++    const repo = new MemorySignalContractRepository();
++    const gw = gateway();
++    const first = await hire(repo, gw);
++    if (first.kind !== 'hired') throw new Error('not hired');
++    await repo.update(first.contract.contractId, { expiresAt: new Date(NOW.getTime() - 1) });
++    await hire(repo, gw);
++    expect(gw.assign).toHaveBeenCalledTimes(2);
++  });
++
++  it('refuses an invalid body with the generator wording', async () => {
++    const result = await hire(new MemorySignalContractRepository(), gateway(), {
++      subject: { ...circle, radiusMeters: 3001 },
++    });
++    expect(result.kind).toBe('invalid');
++  });
++});
++
++describe('expireDueSignalContracts', () => {
++  it('expires active and paused rows past expiresAt, replaces the hash and revokes them', async () => {
++    const repo = new MemorySignalContractRepository();
++    const base = {
++      userId: 'user-1',
++      generator: 'mls' as const,
++      subject: circle,
++      binding: null,
++      interest: ['listing_new'],
++    };
++    await repo.insert({ ...base, contractId: 'due-active', status: 'active', credentialHash: 'h1', expiresAt: new Date(NOW.getTime() - 1) });
++    await repo.insert({ ...base, contractId: 'due-paused', status: 'paused', credentialHash: 'h2', expiresAt: NOW });
++    await repo.insert({ ...base, contractId: 'later', status: 'active', credentialHash: 'h3', expiresAt: new Date(NOW.getTime() + 1) });
++    await repo.insert({ ...base, contractId: 'forever', status: 'active', credentialHash: 'h4' });
++    await repo.insert({ ...base, contractId: 'revoked', status: 'revoked', credentialHash: 'h5', expiresAt: new Date(0) });
++
++    const gw = gateway();
++    gw.revoke.mockRejectedValueOnce(new Error('ECONNREFUSED'));
++    const expired = await expireDueSignalContracts({ signalContractRepository: repo, gatewayFor: () => gw }, NOW);
++
++    expect(expired.map((row) => row.contractId).sort()).toEqual(['due-active', 'due-paused']);
++    for (const id of ['due-active', 'due-paused']) {
++      const row = await repo.findById(id);
++      expect(row).toMatchObject({ status: 'expired', credentialHash: `expired:${id}` });
++    }
++    expect(gw.revoke).toHaveBeenCalledTimes(2);
++    expect((await repo.findById('later'))?.status).toBe('active');
++    expect((await repo.findById('forever'))?.status).toBe('active');
++    expect((await repo.findById('revoked'))?.status).toBe('revoked');
++  });
++});
+diff --git a/application/src/signals/mls-signal-contracts.ts b/application/src/signals/mls-signal-contracts.ts
+new file mode 100644
+index 00000000..c425a229
+--- /dev/null
++++ b/application/src/signals/mls-signal-contracts.ts
+@@ -0,0 +1,206 @@
++import { randomUUID } from 'node:crypto';
++import { validateMlsHire, type MlsSignalContract, type SignalContract } from '@project/domain';
++import type {
++  MlsSignalGeneratorGateway,
++  SignalGeneratorGateway,
++} from '../ports/gateways/SignalGeneratorGateway';
++import type { SignalContractRepository } from '../ports/repositories/SignalContractRepository';
++import { issueSignalCredential } from './hash-signal-credential';
++
++/**
++ * MLS scraper signal generator contracts: hire, pause and resume, and expiry. The email
++ * generator's hire stays in `assign-signal-contract.ts`; revoke is shared.
++ */
++
++export type HireMlsSignalContractDeps = {
++  signalContractRepository: SignalContractRepository;
++  signalGeneratorGateway: SignalGeneratorGateway;
++  now?: () => Date;
++};
++
++export type HireMlsSignalContractResult =
++  | { kind: 'invalid'; reason: string }
++  | { kind: 'paused_exists'; contract: MlsSignalContract }
++  | { kind: 'hired'; contract: SignalContract; assignStatus: 'accepted' | 'rejected' | 'pending' };
++
++/** Statuses a new hire on the same subject reuses, with a new credential. */
++const REUSABLE: ReadonlySet<SignalContract['status']> = new Set([
++  'pending',
++  'rejected',
++  'revoked',
++  'expired',
++]);
++
++export async function hireMlsSignalContract(
++  deps: HireMlsSignalContractDeps,
++  input: { userId: string; body: unknown },
++): Promise<HireMlsSignalContractResult> {
++  const now = deps.now?.() ?? new Date();
++  const hire = validateMlsHire(input.body, now);
++  if (!hire.ok) return { kind: 'invalid', reason: hire.reason };
++  const { subject, binding, interest, expiresAt, subjectKey } = hire.value;
++
++  const sameSubject = (
++    await deps.signalContractRepository.findMlsBySubjectKey(input.userId, subjectKey)
++  ).filter((row): row is MlsSignalContract => row.generator === 'mls');
++  const active = sameSubject.find((row) => row.status === 'active' && !isPastExpiry(row, now));
++  if (active) return { kind: 'hired', contract: active, assignStatus: 'accepted' };
++  const paused = sameSubject.find((row) => row.status === 'paused' && !isPastExpiry(row, now));
++  if (paused) return { kind: 'paused_exists', contract: paused };
++
++  const { credential, credentialHash } = issueSignalCredential();
++  const reusable = sameSubject.find((row) => REUSABLE.has(row.status) || isPastExpiry(row, now));
++  let contract: SignalContract;
++  if (reusable) {
++    contract =
++      (await deps.signalContractRepository.update(reusable.contractId, {
++        status: 'pending',
++        credentialHash,
++        rejectedReason: null,
++        expiresAt,
++        binding,
++        interest,
++      })) ?? {
++        ...reusable,
++        status: 'pending',
++        credentialHash,
++        rejectedReason: null,
++        expiresAt,
++        binding,
++        interest,
++      };
++  } else {
++    contract = await deps.signalContractRepository.insert({
++      contractId: randomUUID(),
++      userId: input.userId,
++      generator: 'mls',
++      subject,
++      binding,
++      interest,
++      status: 'pending',
++      credentialHash,
++      expiresAt,
++    });
++  }
++  let answer;
++  try {
++    answer = await deps.signalGeneratorGateway.assign({
++      contractId: contract.contractId,
++      userId: contract.userId,
++      credential,
++      subject: contract.subject,
++      binding,
++      interest,
++      expiresAt,
++    });
++  } catch {
++    return { kind: 'hired', contract, assignStatus: 'pending' };
++  }
++
++  if (answer.status === 'accepted') {
++    const activated =
++      (await deps.signalContractRepository.update(contract.contractId, {
++        status: 'active',
++        rejectedReason: null,
++      })) ?? { ...contract, status: 'active' as const, rejectedReason: null };
++    return { kind: 'hired', contract: activated, assignStatus: 'accepted' };
++  }
++
++  const rejected =
++    (await deps.signalContractRepository.update(contract.contractId, {
++      status: 'rejected',
++      rejectedReason: answer.reason,
++      credentialHash: `revoked:${contract.contractId}`,
++    })) ?? { ...contract, status: 'rejected' as const, rejectedReason: answer.reason };
++  return { kind: 'hired', contract: rejected, assignStatus: 'rejected' };
++}
++
++export type SetMlsContractPausedDeps = {
++  signalContractRepository: SignalContractRepository;
++  signalGeneratorGateway: Pick<MlsSignalGeneratorGateway, 'pause' | 'resume'>;
++  now?: () => Date;
++};
++
++export type SetMlsContractPausedResult =
++  | { kind: 'not_found' }
++  | { kind: 'cannot'; error: 'Contract cannot be paused' | 'Contract cannot be resumed' }
++  /** The generator was unreachable or answered unexpectedly. The row is unchanged. */
++  | { kind: 'forward_failed'; error: string }
++  | { kind: 'ok'; contract: SignalContract };
++
++/**
++ * Pause or resume an MLS contract on the generator, then mirror the generator's answer on the
++ * row. The credential is kept. A generator failure leaves the row as it was.
++ */
++export async function setMlsContractPaused(
++  deps: SetMlsContractPausedDeps,
++  input: { userId: string; contractId: string; paused: boolean },
++): Promise<SetMlsContractPausedResult> {
++  const now = deps.now?.() ?? new Date();
++  const row = await deps.signalContractRepository.findById(input.contractId);
++  if (!row || row.userId !== input.userId) return { kind: 'not_found' };
++
++  const cannot = input.paused ? 'Contract cannot be paused' : 'Contract cannot be resumed';
++  const allowed = input.paused
++    ? row.status === 'active' || row.status === 'paused'
++    : row.status === 'paused';
++  if (row.generator !== 'mls' || !allowed || isPastExpiry(row, now)) {
++    return { kind: 'cannot', error: cannot };
++  }
++
++  let answer;
++  try {
++    answer = input.paused
++      ? await deps.signalGeneratorGateway.pause(row.contractId)
++      : await deps.signalGeneratorGateway.resume(row.contractId);
++  } catch {
++    return { kind: 'forward_failed', error: 'Failed to forward to signal generator' };
++  }
++  if (answer.status === 'refused') return { kind: 'cannot', error: cannot };
++  if (answer.status === 'not_found') {
++    return { kind: 'forward_failed', error: 'Signal generator does not watch this contract' };
++  }
++
++  const updated =
++    (await deps.signalContractRepository.update(row.contractId, { status: answer.status })) ?? {
++      ...row,
++      status: answer.status,
++    };
++  return { kind: 'ok', contract: updated };
++}
++
++export type ExpireSignalContractsDeps = {
++  signalContractRepository: SignalContractRepository;
++  /** The gateway for the contract's generator, or null when that generator is not configured. */
++  gatewayFor: (contract: SignalContract) => Pick<SignalGeneratorGateway, 'revoke'> | null;
++};
++
++/**
++ * Mark every active or paused contract past its `expiresAt` as `expired`, replace its credential
++ * hash, and tell the generator to revoke it (best effort, as DELETE does). Returns the expired rows.
++ */
++export async function expireDueSignalContracts(
++  deps: ExpireSignalContractsDeps,
++  now: Date,
++): Promise<SignalContract[]> {
++  const due = await deps.signalContractRepository.findDueToExpire(now);
++  const expired: SignalContract[] = [];
++  for (const row of due) {
++    const saved = await deps.signalContractRepository.update(row.contractId, {
++      status: 'expired',
++      credentialHash: `expired:${row.contractId}`,
++    });
++    if (!saved) continue;
++    expired.push(saved);
++    try {
++      await deps.gatewayFor(saved)?.revoke(saved.contractId);
++    } catch {
++      // The row is expired either way; the generator also expires the watch on its own clock.
++    }
++  }
++  return expired;
++}
++
++function isPastExpiry(contract: SignalContract, now: Date): boolean {
++  return contract.expiresAt !== null && contract.expiresAt.getTime() <= now.getTime();
++}
+diff --git a/application/src/signals/revoke-signal-contract.ts b/application/src/signals/revoke-signal-contract.ts
+index b5e0c90e..54f5da7f 100644
+--- a/application/src/signals/revoke-signal-contract.ts
++++ b/application/src/signals/revoke-signal-contract.ts
+@@ -29,6 +29,9 @@ export async function revokeSignalContract(
+     // Worthington still marks revoked when the generator is unreachable.
+   }
+ 
++  // An expired contract stays expired: its credential was already replaced when it expired.
++  if (existing.status === 'expired') return existing;
++
+   const revoked =
+     (await deps.signalContractRepository.update(existing.contractId, {
+       status: 'revoked',
+diff --git a/application/src/signals/signal-processor-registry.ts b/application/src/signals/signal-processor-registry.ts
+index 543d490f..69547520 100644
+--- a/application/src/signals/signal-processor-registry.ts
++++ b/application/src/signals/signal-processor-registry.ts
+@@ -1,11 +1,16 @@
+ import type { SignalType } from '@project/domain';
++import { ListingSignalProcessor } from './listing-signal-processor';
+ import type { SignalProcessor } from './signal-processor';
+ 
+ export class SignalProcessorRegistry {
++  private readonly listing: SignalProcessor;
++
+   constructor(private readonly processors: {
+     raw: SignalProcessor;
+     email: SignalProcessor;
+     linkedin: SignalProcessor;
++    /** Has no dependencies, so it defaults to the standard listing processor. */
++    listing?: SignalProcessor;
+   }) {
+     if (processors.raw.signalType !== 'raw') {
+       throw new Error('raw processor has the wrong signal type');
+@@ -16,6 +21,10 @@ export class SignalProcessorRegistry {
+     if (processors.linkedin.signalType !== 'linkedin') {
+       throw new Error('linkedin processor has the wrong signal type');
+     }
++    this.listing = processors.listing ?? new ListingSignalProcessor();
++    if (this.listing.signalType !== 'listing') {
++      throw new Error('listing processor has the wrong signal type');
++    }
+   }
+ 
+   for(signalType: SignalType): SignalProcessor {
+@@ -26,6 +35,8 @@ export class SignalProcessorRegistry {
+         return this.processors.email;
+       case 'linkedin':
+         return this.processors.linkedin;
++      case 'listing':
++        return this.listing;
+       default: {
+         const exhaustive: never = signalType;
+         throw new Error(`Unknown signal type ${String(exhaustive)}`);
+diff --git a/application/src/signals/signal-property-detection.ts b/application/src/signals/signal-property-detection.ts
+index c39b6e8b..1aad852e 100644
+--- a/application/src/signals/signal-property-detection.ts
++++ b/application/src/signals/signal-property-detection.ts
+@@ -132,6 +132,7 @@ export function threadForPropertyDetection(
+       return emailThread(signal);
+     case 'raw':
+     case 'linkedin':
++    case 'listing':
+       return messageThread(signal, contactEmail);
+     default: {
+       const exhaustive: never = signal.signalType;
+diff --git a/docs/DATABASE.md b/docs/DATABASE.md
+index 16e30887..a1f5ccee 100644
+--- a/docs/DATABASE.md
++++ b/docs/DATABASE.md
+@@ -1083,7 +1083,7 @@ One accepted signal for a user. Raw content is stored on this row. An `interacti
+ |--------|------|---------------------|
+ | signal_id | uuid | Primary key. Default `gen_random_uuid()`. |
+ | user_id | text | FK → users.id. |
+-| signal_type | text | `raw`, `linkedin`, or `email`. |
++| signal_type | text | `raw`, `linkedin`, `email`, or `listing` (from an MLS scraper signal generator contract). |
+ | source_type | text | Named source. Required. |
+ | source_id | text | Caller-supplied id. |
+ | kind | text | `content` or `handle`. |
+@@ -1095,7 +1095,7 @@ One accepted signal for a user. Raw content is stored on this row. An `interacti
+ | interaction_id | uuid | Null until identification passes. FK `(user_id, interaction_id)` → interactions, `ON DELETE SET NULL (interaction_id)`. |
+ | job_id | text | Null until enqueue succeeds. Null for a handle. |
+ | status | text | `pending`, `queued`, `accepted`, `rejected`, or `stored`. |
+-| anchors | jsonb | Optional `contact` and `property`. Each is an id or loose text. Null for a handle. |
++| anchors | jsonb | Optional `contact` and `property`, each an id or loose text, and `address`, the listing's one-line address as the caller sent it (redacted). Null for a handle. |
+ | resolution | jsonb | Contact, property, and opportunity ids plus gate facts. Set when identification accepts. |
+ | rejected_stage | text | `gate` or `identify` when status is `rejected`. Otherwise null. |
+ | rejected_reason | text | Why the gate or Identify stopped. Null until then. |
+@@ -1108,6 +1108,30 @@ One accepted signal for a user. Raw content is stored on this row. An `interacti
+ 
+ ---
+ 
++### signal_contracts
++
++One hire of a signal generator for a user: an email generator reading a mailbox, or the MLS scraper signal generator watching an address or a neighbourhood. The generator submits to `POST /signals` with the contract's credential, stored here only as a hash. Not in `drizzle.config.ts`, so its migrations (0090, 0111) are written by hand with their journal entries.
++
++| Column | Type | Constraints / Notes |
++|--------|------|---------------------|
++| contract_id | uuid | Primary key. Default `gen_random_uuid()`. |
++| user_id | text | FK → users.id. |
++| generator | text | `email` or `mls`. |
++| subject | jsonb | What is watched. `email`: `{ kind: 'mailbox', provider: 'unipile', accountId }`. `mls`: `{ kind: 'property_address', provider, address }` or `{ kind: 'neighbourhood', provider, centre, radiusMeters, filters? }`. |
++| binding | jsonb | Optional `contactId`, `propertyId`, `opportunityId` every signal is filed under. Null when unbound. |
++| interest | jsonb | Event types the generator sends (`string[]`). |
++| status | text | `pending`, `active`, `paused`, `rejected`, `revoked`, or `expired`. `paused` and `expired` are MLS only. |
++| credential_hash | text | SHA-256 of the generator credential. Unique. |
++| rejected_reason | text | Why the generator refused the hire. Null otherwise. |
++| expires_at | timestamptz | MLS only: when the contract expires on its own; the expiry job revokes it on the generator and marks it `expired`. Null when it does not expire. |
++| subject_key | text | MLS only: the canonical subject (`mlsSubjectKey` in `domain/src/signals/mls-hire.ts`). Null for email. |
++| created_at | timestamptz | When the row was inserted. |
++| updated_at | timestamptz | When the row was last updated. |
++
++**Unique:** `credential_hash`; `(user_id, subject_key)` among `active` and `paused` rows, so a user has one live watch per subject. **Index:** `expires_at`.
++
++---
++
+ ### interaction_classifications
+ 
+ One classify run for an interaction Identify already accepted.
+diff --git a/domain/src/index.ts b/domain/src/index.ts
+index b81fac99..464d8162 100644
+--- a/domain/src/index.ts
++++ b/domain/src/index.ts
+@@ -519,10 +519,34 @@ export type {
+ export type {
+   SignalContractStatus,
+   MailboxSubject,
++  MlsCivicAddress,
++  MlsPropertyAddressSubject,
++  MlsNeighbourhoodSubject,
++  MlsSubject,
+   SignalContractBinding,
+   SignalContract,
++  EmailSignalContract,
++  MlsSignalContract,
++  SignalContractGenerator,
+   NewSignalContract,
+ } from './signals/contract';
++export { SIGNAL_CONTRACT_SUBMIT } from './signals/contract';
++export {
++  MLS_DEFAULT_INTEREST,
++  MLS_EVENT_TYPES,
++  MLS_PROPERTY_TYPES,
++  canonicalMlsPropertyType,
++  mlsSubjectKey,
++  normalizePostalCode,
++  parseMlsAddressLine,
++  validateMlsAddress,
++  validateMlsBinding,
++  validateMlsExpiresAt,
++  validateMlsHire,
++  validateMlsInterest,
++  validateMlsSubject,
++} from './signals/mls-hire';
++export type { MlsHire, MlsHireResult, MlsPropertyType } from './signals/mls-hire';
+ export {
+   CLASSIFY_QUESTION_KEYS,
+   contactCategoriesKnown,
+diff --git a/domain/src/signals/contract.ts b/domain/src/signals/contract.ts
+index 01e2bb4a..4a701d3b 100644
+--- a/domain/src/signals/contract.ts
++++ b/domain/src/signals/contract.ts
+@@ -1,4 +1,8 @@
+-export type SignalContractStatus = 'pending' | 'active' | 'rejected' | 'revoked';
++/**
++ * `paused` and `expired` apply to MLS contracts (MLS scraper signal generator contract). A paused
++ * contract keeps its credential but submits nothing; an expired one is revoked on the generator.
++ */
++export type SignalContractStatus = 'pending' | 'active' | 'paused' | 'rejected' | 'revoked' | 'expired';
+ 
+ export type MailboxSubject = {
+   kind: 'mailbox';
+@@ -6,34 +10,96 @@ export type MailboxSubject = {
+   accountId: string;
+ };
+ 
++/** Civic parts an MLS address watch is hired on (MLS scraper signal generator contract). */
++export type MlsCivicAddress = {
++  houseNumber: string;
++  streetName: string;
++  addressLine2?: string;
++  city: string;
++  province?: string;
++  postalCode?: string;
++  country?: string;
++  line?: string;
++  lat?: number;
++  lng?: number;
++  placeId?: string;
++};
++
++export type MlsPropertyAddressSubject = {
++  kind: 'property_address';
++  /** Adapter id, or "mls" for the generator's default adapter. */
++  provider: string;
++  address: MlsCivicAddress;
++};
++
++export type MlsNeighbourhoodSubject = {
++  kind: 'neighbourhood';
++  provider: string;
++  centre: { lat: number; lng: number };
++  /** 1 to 3000 inclusive. */
++  radiusMeters: number;
++  filters?: {
++    propertyTypes?: string[];
++    floorArea?: { min?: number; max?: number; unit?: 'sqft' | 'sqm' };
++  };
++};
++
++export type MlsSubject = MlsPropertyAddressSubject | MlsNeighbourhoodSubject;
++
+ export type SignalContractBinding = {
+   contactId?: string;
+   propertyId?: string;
+   opportunityId?: string;
+ } | null;
+ 
+-export type SignalContract = {
++type SignalContractFields = {
+   contractId: string;
+   userId: string;
+-  generator: 'email';
+-  subject: MailboxSubject;
+   binding: SignalContractBinding;
+   interest: string[];
+   status: SignalContractStatus;
+   credentialHash: string;
+   rejectedReason: string | null;
++  /** When the contract stops on its own. Null when it does not expire (always null for email). */
++  expiresAt: Date | null;
+   createdAt: Date;
+   updatedAt: Date;
+ };
+ 
+-export type NewSignalContract = {
+-  contractId: string;
+-  userId: string;
++export type EmailSignalContract = SignalContractFields & {
+   generator: 'email';
+   subject: MailboxSubject;
++};
++
++export type MlsSignalContract = SignalContractFields & {
++  generator: 'mls';
++  subject: MlsSubject;
++};
++
++export type SignalContract = EmailSignalContract | MlsSignalContract;
++
++export type SignalContractGenerator = SignalContract['generator'];
++
++/**
++ * What a generator credential may submit on POST /signals, per contract generator.
++ * MLS contracts submit `listing` signals with `sourceType: 'mls'` whatever adapter read the source.
++ */
++export const SIGNAL_CONTRACT_SUBMIT: Record<SignalContractGenerator, { signalType: 'email' | 'listing'; sourceType: string }> = {
++  email: { signalType: 'email', sourceType: 'unipile' },
++  mls: { signalType: 'listing', sourceType: 'mls' },
++};
++
++type NewSignalContractFields = {
++  contractId: string;
++  userId: string;
+   binding: SignalContractBinding;
+   interest: string[];
+   status: SignalContractStatus;
+   credentialHash: string;
+   rejectedReason?: string | null;
++  expiresAt?: Date | null;
+ };
++
++export type NewSignalContract =
++  | (NewSignalContractFields & { generator: 'email'; subject: MailboxSubject })
++  | (NewSignalContractFields & { generator: 'mls'; subject: MlsSubject });
+diff --git a/domain/src/signals/mls-hire.ts b/domain/src/signals/mls-hire.ts
+new file mode 100644
+index 00000000..c7d71a60
+--- /dev/null
++++ b/domain/src/signals/mls-hire.ts
+@@ -0,0 +1,340 @@
++import type { MlsCivicAddress, MlsSubject, SignalContractBinding } from './contract';
++
++/**
++ * Validation for an MLS watch hire (MLS scraper signal generator contract, "Validation").
++ * Worthington applies the same checks the generator applies on assign, with the same reasons,
++ * and the same dedupe key, so a hire the generator would reject is refused here first.
++ */
++
++export const MLS_PROPERTY_TYPES = [
++  'single_detached',
++  'semi_detached',
++  'townhouse',
++  'condo',
++  'apartment',
++  'duplex',
++  'multi_family',
++  'land',
++  'other',
++] as const;
++export type MlsPropertyType = (typeof MLS_PROPERTY_TYPES)[number];
++
++const PROPERTY_TYPE_ALIASES: Record<string, MlsPropertyType> = {
++  detached: 'single_detached',
++  single_detached: 'single_detached',
++  semi: 'semi_detached',
++  semi_detached: 'semi_detached',
++  townhouse: 'townhouse',
++  townhome: 'townhouse',
++  town_house: 'townhouse',
++  row_house: 'townhouse',
++  condo: 'condo',
++  condominium: 'condo',
++  apartment: 'apartment',
++  duplex: 'duplex',
++  multi_family: 'multi_family',
++  multiplex: 'multi_family',
++  land: 'land',
++  other: 'other',
++};
++
++export const MLS_EVENT_TYPES = [
++  'property_baseline',
++  'listing_inventory',
++  'listing_new',
++  'price_change',
++  'status_change',
++  'relisted',
++  'listing_updated',
++  'listing_removed',
++] as const;
++
++export const MLS_DEFAULT_INTEREST: Record<MlsSubject['kind'], string[]> = {
++  property_address: [...MLS_EVENT_TYPES],
++  neighbourhood: MLS_EVENT_TYPES.filter((type) => type !== 'property_baseline'),
++};
++
++export type MlsHireResult<T> = { ok: true; value: T } | { ok: false; reason: string };
++
++const fail = (reason: string): { ok: false; reason: string } => ({ ok: false, reason });
++
++function isRecord(value: unknown): value is Record<string, unknown> {
++  return typeof value === 'object' && value !== null && !Array.isArray(value);
++}
++
++function unknownKeys(value: Record<string, unknown>, allowed: readonly string[]): string[] {
++  return Object.keys(value).filter((key) => !allowed.includes(key));
++}
++
++function inRange(value: unknown, low: number, high: number): value is number {
++  return typeof value === 'number' && Number.isFinite(value) && value >= low && value <= high;
++}
++
++/** "Semi-Detached" → "semi_detached"; anything unknown → null. */
++export function canonicalMlsPropertyType(input: unknown): MlsPropertyType | null {
++  if (typeof input !== 'string') return null;
++  return PROPERTY_TYPE_ALIASES[input.trim().toLowerCase().replace(/[\s-]+/g, '_')] ?? null;
++}
++
++export function normalizePostalCode(value: string): string {
++  const upper = value.trim().toUpperCase().replace(/\s+/g, ' ');
++  const match = /^([A-Z]\d[A-Z])\s?(\d[A-Z]\d)$/.exec(upper);
++  return match ? `${match[1]} ${match[2]}` : upper;
++}
++
++/** Parts of a free-text line such as "1304 - 629 King St W, Toronto, ON M5V 1M5". */
++export function parseMlsAddressLine(line: string): Partial<MlsCivicAddress> {
++  const parts = line.split(',').map((part) => part.trim()).filter(Boolean);
++  if (parts.length === 0) return {};
++  const out: Partial<MlsCivicAddress> = {};
++  let street = parts[0] ?? '';
++  const unit = /^(?:(?:unit|suite|apt\.?|#)\s*)?([\w-]+)\s*-\s*(\d.*)$/i.exec(street);
++  if (unit?.[1] && unit[2]) {
++    out.addressLine2 = unit[1];
++    street = unit[2];
++  }
++  const civic = /^(\d+[A-Za-z]?(?:-\d+)?)\s+(.+)$/.exec(street);
++  if (civic?.[1] && civic[2]) {
++    out.houseNumber = civic[1];
++    out.streetName = civic[2];
++  }
++  if (parts[1]) out.city = parts[1];
++  const tail = parts.slice(2).join(' ');
++  const postal = /[A-Z]\d[A-Z]\s?\d[A-Z]\d/i.exec(tail)?.[0];
++  if (postal) out.postalCode = postal;
++  const province = /^([A-Za-z]{2})\b/.exec(tail.replace(postal ?? '', '').trim())?.[1];
++  if (province) out.province = province;
++  return out;
++}
++
++const ADDRESS_KEYS = ['houseNumber', 'streetName', 'addressLine2', 'city', 'province', 'postalCode', 'country', 'line', 'lat', 'lng', 'placeId'] as const;
++const TEXT_KEYS = ['houseNumber', 'streetName', 'addressLine2', 'city', 'province', 'postalCode', 'country', 'line', 'placeId'] as const;
++const MAX_LENGTH: Partial<Record<(typeof TEXT_KEYS)[number], number>> = {
++  houseNumber: 32,
++  streetName: 200,
++  addressLine2: 200,
++  city: 100,
++  postalCode: 10,
++  line: 300,
++  placeId: 200,
++};
++
++export function validateMlsAddress(input: unknown): MlsHireResult<MlsCivicAddress> {
++  if (!isRecord(input)) return fail('address is required');
++  const extra = unknownKeys(input, ADDRESS_KEYS);
++  if (extra.length) return fail(`unknown address keys: ${extra.join(', ')}`);
++  const merged: Record<string, unknown> = { ...input };
++  if (typeof merged.line === 'string' && (!merged.houseNumber || !merged.streetName || !merged.city)) {
++    for (const [key, value] of Object.entries(parseMlsAddressLine(merged.line))) {
++      if (merged[key] == null || merged[key] === '') merged[key] = value;
++    }
++  }
++  const out: Partial<MlsCivicAddress> = {};
++  for (const key of TEXT_KEYS) {
++    const value = merged[key];
++    if (value == null) continue;
++    if (typeof value !== 'string') return fail(`address.${key} must be a string`);
++    const trimmed = value.trim().replace(/\s+/g, ' ');
++    if (!trimmed) continue;
++    const max = MAX_LENGTH[key];
++    if (max !== undefined && trimmed.length > max) return fail(`address.${key} is too long`);
++    out[key] = trimmed;
++  }
++  if (!out.houseNumber || !out.streetName || !out.city) {
++    return fail('address is incomplete; house number, street name, and city are required');
++  }
++  if (out.province !== undefined) {
++    if (!/^[A-Za-z]{2}$/.test(out.province)) return fail('address.province must be a two-letter code');
++    out.province = out.province.toUpperCase();
++  }
++  out.country = (out.country ?? 'CA').toUpperCase();
++  if (!/^[A-Z]{2}$/.test(out.country)) return fail('address.country must be a two-letter code');
++  if (out.postalCode) out.postalCode = normalizePostalCode(out.postalCode);
++  if (merged.lat != null || merged.lng != null) {
++    if (!inRange(merged.lat, -90, 90) || !inRange(merged.lng, -180, 180)) {
++      return fail('address.lat and address.lng must be WGS84 coordinates');
++    }
++    out.lat = merged.lat;
++    out.lng = merged.lng;
++  }
++  return { ok: true, value: out as MlsCivicAddress };
++}
++
++type NeighbourhoodFilters = NonNullable<Extract<MlsSubject, { kind: 'neighbourhood' }>['filters']>;
++
++function validateFilters(input: unknown): MlsHireResult<NeighbourhoodFilters | undefined> {
++  if (input == null) return { ok: true, value: undefined };
++  if (!isRecord(input)) return fail('filters must be an object');
++  const extra = unknownKeys(input, ['propertyTypes', 'floorArea']);
++  if (extra.length) return fail(`unknown filter keys: ${extra.join(', ')}`);
++  const out: NeighbourhoodFilters = {};
++  if (input.propertyTypes != null) {
++    if (!Array.isArray(input.propertyTypes)) return fail('filters.propertyTypes must be an array');
++    const chosen = new Set<MlsPropertyType>();
++    for (const type of input.propertyTypes) {
++      const canonical = canonicalMlsPropertyType(type);
++      if (!canonical) return fail(`unknown property type: ${typeof type === 'string' ? type : JSON.stringify(type)}`);
++      chosen.add(canonical);
++    }
++    if (chosen.size) out.propertyTypes = MLS_PROPERTY_TYPES.filter((type) => chosen.has(type));
++  }
++  if (input.floorArea != null) {
++    const area = input.floorArea;
++    if (!isRecord(area)) return fail('filters.floorArea must be an object');
++    const extraArea = unknownKeys(area, ['min', 'max', 'unit']);
++    if (extraArea.length) return fail(`unknown floorArea keys: ${extraArea.join(', ')}`);
++    if (area.min == null && area.max == null) return fail('filters.floorArea needs min or max');
++    for (const key of ['min', 'max'] as const) {
++      const value = area[key];
++      if (value != null && !(Number.isInteger(value) && (value as number) >= 0)) {
++        return fail(`filters.floorArea.${key} must be a non-negative integer`);
++      }
++    }
++    if (area.min != null && area.max != null && (area.min as number) > (area.max as number)) {
++      return fail('filters.floorArea.min must be <= max');
++    }
++    const unit = area.unit ?? 'sqft';
++    if (unit !== 'sqft' && unit !== 'sqm') return fail('filters.floorArea.unit must be sqft or sqm');
++    out.floorArea = {
++      ...(area.min != null ? { min: area.min as number } : {}),
++      ...(area.max != null ? { max: area.max as number } : {}),
++      unit,
++    };
++  }
++  return { ok: true, value: Object.keys(out).length ? out : undefined };
++}
++
++export function validateMlsSubject(input: unknown): MlsHireResult<MlsSubject> {
++  if (!isRecord(input)) return fail('subject is required');
++  const kind = input.kind;
++  if (kind !== 'property_address' && kind !== 'neighbourhood') {
++    return fail('subject.kind must be property_address or neighbourhood');
++  }
++  const allowed = kind === 'property_address'
++    ? ['kind', 'provider', 'address']
++    : ['kind', 'provider', 'centre', 'radiusMeters', 'filters'];
++  const extra = unknownKeys(input, allowed);
++  if (extra.length) return fail(`unknown subject keys: ${extra.join(', ')}`);
++  const provider = typeof input.provider === 'string' ? input.provider.trim() : '';
++  if (!provider || provider.length > 64) return fail('subject.provider is required (1-64 characters)');
++
++  if (kind === 'property_address') {
++    const address = validateMlsAddress(input.address);
++    if (!address.ok) return address;
++    return { ok: true, value: { kind, provider, address: address.value } };
++  }
++
++  const centre = input.centre;
++  if (!isRecord(centre) || unknownKeys(centre, ['lat', 'lng']).length
++    || !inRange(centre.lat, -90, 90) || !inRange(centre.lng, -180, 180)) {
++    return fail('centre.lat and centre.lng must be finite WGS84 coordinates');
++  }
++  const radius = input.radiusMeters;
++  if (!Number.isInteger(radius) || (radius as number) < 1 || (radius as number) > 3000) {
++    return fail('radiusMeters must be an integer from 1 to 3000 (metres)');
++  }
++  const filters = validateFilters(input.filters);
++  if (!filters.ok) return filters;
++  return {
++    ok: true,
++    value: {
++      kind,
++      provider,
++      centre: { lat: centre.lat, lng: centre.lng },
++      radiusMeters: radius as number,
++      ...(filters.value ? { filters: filters.value } : {}),
++    },
++  };
++}
++
++export function validateMlsBinding(input: unknown, kind: MlsSubject['kind']): MlsHireResult<SignalContractBinding> {
++  if (input == null) return { ok: true, value: null };
++  if (!isRecord(input)) return fail('binding must be null or an object');
++  const extra = unknownKeys(input, ['contactId', 'propertyId', 'opportunityId']);
++  if (extra.length) return fail(`unknown binding keys: ${extra.join(', ')}`);
++  const binding: NonNullable<SignalContractBinding> = {};
++  for (const key of ['contactId', 'propertyId', 'opportunityId'] as const) {
++    const value = input[key];
++    if (value == null) continue;
++    if (typeof value !== 'string') return fail(`binding.${key} must be a string`);
++    if (value.trim()) binding[key] = value.trim();
++  }
++  if (kind === 'neighbourhood' && binding.propertyId) {
++    return fail('neighbourhood watches cannot bind to a propertyId');
++  }
++  return { ok: true, value: Object.keys(binding).length ? binding : null };
++}
++
++/** Omitted or not a list of strings → the default for the kind; an unknown event type is refused. */
++export function validateMlsInterest(input: unknown, kind: MlsSubject['kind']): MlsHireResult<string[]> {
++  if (!Array.isArray(input) || !input.every((item) => typeof item === 'string')) {
++    return { ok: true, value: [...MLS_DEFAULT_INTEREST[kind]] };
++  }
++  const unknown = input.filter((item) => !(MLS_EVENT_TYPES as readonly string[]).includes(item));
++  if (unknown.length) return fail(`unknown interest: ${unknown.join(', ')}`);
++  return { ok: true, value: [...new Set(input)] };
++}
++
++const WITH_TIMEZONE = /(Z|[+-]\d{2}:?\d{2})$/i;
++
++/** Must carry a timezone and be strictly in the future at hire time. */
++export function validateMlsExpiresAt(input: unknown, now: Date): MlsHireResult<Date | null> {
++  if (input == null) return { ok: true, value: null };
++  const time = typeof input === 'string' && WITH_TIMEZONE.test(input) ? Date.parse(input) : Number.NaN;
++  if (!Number.isFinite(time) || time <= now.getTime()) {
++    return fail('expiresAt must be a future ISO-8601 timestamp with a timezone');
++  }
++  return { ok: true, value: new Date(time) };
++}
++
++const lower = (value: unknown): string => String(value ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
++
++/** Identical-contract key: same as the generator's, so both sides dedupe the same way. */
++export function mlsSubjectKey(subject: MlsSubject): string {
++  if (subject.kind === 'property_address') {
++    const a = subject.address;
++    return ['property_address', a.country ?? 'CA', a.province ?? '', lower(a.city), lower(a.streetName), lower(a.houseNumber), lower(a.addressLine2)].join('|');
++  }
++  const area = subject.filters?.floorArea;
++  return [
++    'neighbourhood',
++    subject.centre.lat.toFixed(5),
++    subject.centre.lng.toFixed(5),
++    subject.radiusMeters,
++    [...(subject.filters?.propertyTypes ?? [])].sort().join(','),
++    area?.unit ?? 'sqft',
++    area?.min ?? '',
++    area?.max ?? '',
++  ].join('|');
++}
++
++export type MlsHire = {
++  subject: MlsSubject;
++  binding: SignalContractBinding;
++  interest: string[];
++  expiresAt: Date | null;
++  subjectKey: string;
++};
++
++/** The whole MLS hire body: `{ generator: 'mls', subject, binding?, interest?, expiresAt? }`. */
++export function validateMlsHire(body: unknown, now: Date): MlsHireResult<MlsHire> {
++  if (!isRecord(body)) return fail('body is required');
++  const subject = validateMlsSubject(body.subject);
++  if (!subject.ok) return subject;
++  const binding = validateMlsBinding(body.binding, subject.value.kind);
++  if (!binding.ok) return binding;
++  const expiresAt = validateMlsExpiresAt(body.expiresAt, now);
++  if (!expiresAt.ok) return expiresAt;
++  const interest = validateMlsInterest(body.interest, subject.value.kind);
++  if (!interest.ok) return interest;
++  return {
++    ok: true,
++    value: {
++      subject: subject.value,
++      binding: binding.value,
++      interest: interest.value,
++      expiresAt: expiresAt.value,
++      subjectKey: mlsSubjectKey(subject.value),
++    },
++  };
++}
+diff --git a/domain/src/signals/party.ts b/domain/src/signals/party.ts
+index 54bea183..22ad2ee6 100644
+--- a/domain/src/signals/party.ts
++++ b/domain/src/signals/party.ts
+@@ -25,6 +25,7 @@ export function signalParty(
+ ): InteractionParty {
+   switch (signal.signalType) {
+     case 'linkedin':
++    case 'listing':
+       return 'third';
+     case 'raw':
+       if (senderIsAccountOwner(signal.sender, user)) return 'second';
+@@ -40,7 +41,7 @@ export function signalParty(
+ 
+ /** True when the account owner sent this message to a resolved contact. */
+ export function signalIsOutbound(signal: SignalRecord, user: SignalPartyUser = {}): boolean {
+-  if (signal.signalType === 'linkedin') return false;
++  if (signal.signalType === 'linkedin' || signal.signalType === 'listing') return false;
+   const contactId = signal.resolution?.contactId?.trim() || null;
+   if (!contactId) return false;
+   return senderIsAccountOwner(signal.sender, user);
+diff --git a/domain/src/signals/signal.ts b/domain/src/signals/signal.ts
+index e3be210d..7f877117 100644
+--- a/domain/src/signals/signal.ts
++++ b/domain/src/signals/signal.ts
+@@ -1,4 +1,4 @@
+-export const SIGNAL_TYPES = ['raw', 'linkedin', 'email'] as const;
++export const SIGNAL_TYPES = ['raw', 'linkedin', 'email', 'listing'] as const;
+ export type SignalType = (typeof SIGNAL_TYPES)[number];
+ 
+ export const SIGNAL_KINDS = ['content', 'handle'] as const;
+@@ -62,6 +62,11 @@ export type SignalRejectStage = (typeof SIGNAL_REJECT_STAGES)[number];
+ export interface SignalAnchors {
+   contact: string | null;
+   property: string | null;
++  /**
++   * Full civic line a source sent beside the property anchor (an MLS listing's address).
++   * Present only when the request carried `content.address`.
++   */
++  address?: string | null;
+ }
+ 
+ export type SignalFact =
+diff --git a/infrastructure/drizzle/0111_signal_contracts_mls.sql b/infrastructure/drizzle/0111_signal_contracts_mls.sql
+new file mode 100644
+index 00000000..e67db4ff
+--- /dev/null
++++ b/infrastructure/drizzle/0111_signal_contracts_mls.sql
+@@ -0,0 +1,11 @@
++-- MLS scraper signal generator contracts: an `mls` generator, `paused` and `expired` statuses,
++-- an optional expiry, and the subject key that keeps one live MLS watch per subject per user. signal_contracts is not in drizzle.config.ts (see 0090), so this is
++-- written by hand with its journal entry; idempotent so a re-run is harmless.
++ALTER TABLE "signal_contracts" ADD COLUMN IF NOT EXISTS "expires_at" timestamp with time zone;--> statement-breakpoint
++ALTER TABLE "signal_contracts" DROP CONSTRAINT IF EXISTS "signal_contracts_generator_check";--> statement-breakpoint
++ALTER TABLE "signal_contracts" ADD CONSTRAINT "signal_contracts_generator_check" CHECK ("signal_contracts"."generator" in ('email', 'mls'));--> statement-breakpoint
++ALTER TABLE "signal_contracts" DROP CONSTRAINT IF EXISTS "signal_contracts_status_check";--> statement-breakpoint
++ALTER TABLE "signal_contracts" ADD CONSTRAINT "signal_contracts_status_check" CHECK ("signal_contracts"."status" in ('pending', 'active', 'paused', 'rejected', 'revoked', 'expired'));--> statement-breakpoint
++ALTER TABLE "signal_contracts" ADD COLUMN IF NOT EXISTS "subject_key" text;--> statement-breakpoint
++CREATE INDEX IF NOT EXISTS "signal_contracts_expires_at_idx" ON "signal_contracts" USING btree ("expires_at");--> statement-breakpoint
++CREATE UNIQUE INDEX IF NOT EXISTS "signal_contracts_user_subject_key_live_uidx" ON "signal_contracts" USING btree ("user_id","subject_key") WHERE "signal_contracts"."subject_key" is not null and "signal_contracts"."status" in ('active', 'paused');
+diff --git a/infrastructure/drizzle/meta/_journal.json b/infrastructure/drizzle/meta/_journal.json
+index 82c5777d..afa58741 100644
+--- a/infrastructure/drizzle/meta/_journal.json
++++ b/infrastructure/drizzle/meta/_journal.json
+@@ -778,6 +778,13 @@
+       "when": 1795553319926,
+       "tag": "0110_contact_list_member_flags",
+       "breakpoints": true
++    },
++    {
++      "idx": 111,
++      "version": "7",
++      "when": 1795600000000,
++      "tag": "0111_signal_contracts_mls",
++      "breakpoints": true
+     }
+   ]
+ }
+\ No newline at end of file
+diff --git a/infrastructure/src/generators/HttpSignalGeneratorGateway.test.ts b/infrastructure/src/generators/HttpSignalGeneratorGateway.test.ts
+index 085a2139..24686f48 100644
+--- a/infrastructure/src/generators/HttpSignalGeneratorGateway.test.ts
++++ b/infrastructure/src/generators/HttpSignalGeneratorGateway.test.ts
+@@ -133,3 +133,96 @@ describe('HttpSignalGeneratorGateway', () => {
+     );
+   });
+ });
++describe('HttpSignalGeneratorGateway, MLS routes', () => {
++  const json = (status: number, body: unknown) =>
++    new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
++  const gatewayWith = (...responses: Response[]) => {
++    const fetchImpl = vi.fn(async () => responses.shift() ?? json(500, {}));
++    const gateway = new HttpSignalGeneratorGateway({
++      baseUrl: 'http://mls.local',
++      assignSecret: 'secret',
++      fetchImpl: fetchImpl as unknown as typeof fetch,
++    });
++    return { gateway, fetchImpl };
++  };
++  const sentBody = (fetchImpl: ReturnType<typeof vi.fn>, call = 0) =>
++    JSON.parse((fetchImpl.mock.calls[call] as unknown as [string, RequestInit])[1].body as string);
++
++  it('sends expiresAt on assign as an ISO string, and leaves it out when unset', async () => {
++    const { gateway, fetchImpl } = gatewayWith(
++      json(200, { contractId: 'c-1', status: 'accepted' }),
++      json(200, { contractId: 'c-2', status: 'accepted' }),
++    );
++    const subject = {
++      kind: 'neighbourhood' as const,
++      provider: 'mls',
++      centre: { lat: 43.25, lng: -79.87 },
++      radiusMeters: 1500,
++    };
++    const base = { userId: 'user-1', credential: 'cred', subject, binding: null, interest: ['listing_new'] };
++    await gateway.assign({ ...base, contractId: 'c-1', expiresAt: new Date('2027-03-01T00:00:00Z') });
++    await gateway.assign({ ...base, contractId: 'c-2' });
++    expect(sentBody(fetchImpl, 0).expiresAt).toBe('2027-03-01T00:00:00.000Z');
++    expect(sentBody(fetchImpl, 1)).not.toHaveProperty('expiresAt');
++  });
++
++  it('maps pause and resume answers', async () => {
++    const { gateway, fetchImpl } = gatewayWith(
++      json(200, { contractId: 'c-1', status: 'paused' }),
++      json(200, { contractId: 'c-1', status: 'active' }),
++      json(404, { error: 'Contract is not watched' }),
++      json(400, { error: 'Contract cannot be paused' }),
++    );
++    await expect(gateway.pause('c-1')).resolves.toEqual({ status: 'paused', contractId: 'c-1' });
++    await expect(gateway.resume('c-1')).resolves.toEqual({ status: 'active', contractId: 'c-1' });
++    await expect(gateway.pause('c-1')).resolves.toEqual({ status: 'not_found', contractId: 'c-1' });
++    await expect(gateway.pause('c-1')).resolves.toEqual({
++      status: 'refused',
++      contractId: 'c-1',
++      reason: 'Contract cannot be paused',
++    });
++    expect(fetchImpl.mock.calls.map((c) => (c as unknown as [string])[0])).toEqual([
++      'http://mls.local/pause',
++      'http://mls.local/resume',
++      'http://mls.local/pause',
++      'http://mls.local/pause',
++    ]);
++  });
++
++  it('throws when pause fails some other way, so the caller leaves the status alone', async () => {
++    const { gateway } = gatewayWith(json(503, { error: 'Signal generator is shutting down' }));
++    await expect(gateway.pause('c-1')).rejects.toThrow('signal generator pause failed: 503');
++  });
++
++  it('queues an MLS scrape with the contract id only', async () => {
++    const { gateway, fetchImpl } = gatewayWith(json(202, { accepted: true }));
++    await expect(gateway.enqueueScrape({ contractId: 'c-1' })).resolves.toEqual({
++      status: 'accepted',
++      contractId: 'c-1',
++    });
++    expect(sentBody(fetchImpl)).toEqual({ contractId: 'c-1' });
++  });
++
++  it('submits one listing and checks the echoed listing id', async () => {
++    const { gateway, fetchImpl } = gatewayWith(
++      json(201, { status: 'submitted', contractId: 'c-1', listingId: 'L-1' }),
++      json(200, { status: 'duplicate', contractId: 'c-1', listingId: 'L-OTHER' }),
++      json(500, { status: 'failed', contractId: 'c-1', listingId: 'L-1', reason: 'listing not found at the source' }),
++    );
++    await expect(gateway.submitListing({ contractId: 'c-1', listingId: 'L-1' })).resolves.toEqual({
++      status: 'submitted',
++      contractId: 'c-1',
++      listingId: 'L-1',
++    });
++    expect(sentBody(fetchImpl)).toEqual({ contractId: 'c-1', listingId: 'L-1' });
++    await expect(gateway.submitListing({ contractId: 'c-1', listingId: 'L-1' })).resolves.toMatchObject({
++      status: 'failed',
++    });
++    await expect(gateway.submitListing({ contractId: 'c-1', listingId: 'L-1' })).resolves.toEqual({
++      status: 'failed',
++      contractId: 'c-1',
++      listingId: 'L-1',
++      reason: 'listing not found at the source',
++    });
++  });
++});
+diff --git a/infrastructure/src/generators/HttpSignalGeneratorGateway.ts b/infrastructure/src/generators/HttpSignalGeneratorGateway.ts
+index 3e16f866..b7540dcc 100644
+--- a/infrastructure/src/generators/HttpSignalGeneratorGateway.ts
++++ b/infrastructure/src/generators/HttpSignalGeneratorGateway.ts
+@@ -1,11 +1,14 @@
+ import type {
++  MlsSignalGeneratorGateway,
+   SignalGeneratorAssignInput,
+   SignalGeneratorAssignResult,
+-  SignalGeneratorGateway,
++  SignalGeneratorPauseResult,
+   SignalGeneratorRevokeResult,
+   SignalGeneratorScrapeInput,
+   SignalGeneratorScrapeResult,
+   SignalGeneratorSubmitMessageInput,
++  SignalGeneratorSubmitListingInput,
++  SignalGeneratorSubmitListingResult,
+   SignalGeneratorSubmitMessageResult,
+ } from '@project/application';
+ 
+@@ -15,7 +18,11 @@ export type HttpSignalGeneratorGatewayOptions = {
+   fetchImpl?: typeof fetch;
+ };
+ 
+-export class HttpSignalGeneratorGateway implements SignalGeneratorGateway {
++/**
++ * One generator service over HTTP. The email and MLS generators share /assign, /revoke, /scrape and
++ * /messages; pause, resume and submitListing are MLS-only routes (an email generator answers 404).
++ */
++export class HttpSignalGeneratorGateway implements MlsSignalGeneratorGateway {
+   private readonly baseUrl: string;
+   private readonly assignSecret: string;
+   private readonly fetchImpl: typeof fetch;
+@@ -33,7 +40,7 @@ export class HttpSignalGeneratorGateway implements SignalGeneratorGateway {
+         'content-type': 'application/json',
+         authorization: `Bearer ${this.assignSecret}`,
+       },
+-      body: JSON.stringify(input),
++      body: JSON.stringify(assignBody(input)),
+     });
+     if (!response.ok) {
+       throw new Error(`signal generator assign failed: ${response.status}`);
+@@ -75,7 +82,9 @@ export class HttpSignalGeneratorGateway implements SignalGeneratorGateway {
+     const body =
+       'participants' in input
+         ? { contractId: input.contractId, participants: input.participants }
+-        : { contractId: input.contractId, days: input.days };
++        : 'days' in input
++          ? { contractId: input.contractId, days: input.days }
++          : { contractId: input.contractId };
+     const response = await this.fetchImpl(`${this.baseUrl}/scrape`, {
+       method: 'POST',
+       headers: {
+@@ -132,4 +141,74 @@ export class HttpSignalGeneratorGateway implements SignalGeneratorGateway {
+             : `signal generator message submit failed: ${response.status}`,
+     };
+   }
++  async pause(contractId: string): Promise<SignalGeneratorPauseResult> {
++    return this.pauseOrResume('/pause', contractId);
++  }
++
++  async resume(contractId: string): Promise<SignalGeneratorPauseResult> {
++    return this.pauseOrResume('/resume', contractId);
++  }
++
++  async submitListing(
++    input: SignalGeneratorSubmitListingInput,
++  ): Promise<SignalGeneratorSubmitListingResult> {
++    const response = await this.post('/messages', {
++      contractId: input.contractId,
++      listingId: input.listingId,
++    });
++    const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
++    if (
++      (response.status === 201 || response.status === 200) &&
++      (body.status === 'submitted' || body.status === 'duplicate') &&
++      body.contractId === input.contractId &&
++      body.listingId === input.listingId
++    ) {
++      return { status: body.status, contractId: input.contractId, listingId: input.listingId };
++    }
++    return {
++      status: 'failed',
++      contractId: input.contractId,
++      listingId: input.listingId,
++      reason: errorText(body) ?? `signal generator listing submit failed: ${response.status}`,
++    };
++  }
++
++  private async pauseOrResume(
++    path: '/pause' | '/resume',
++    contractId: string,
++  ): Promise<SignalGeneratorPauseResult> {
++    const response = await this.post(path, { contractId });
++    const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
++    if (response.status === 404) return { status: 'not_found', contractId };
++    if (response.status === 400) {
++      return { status: 'refused', contractId, reason: errorText(body) ?? 'refused' };
++    }
++    const expected = path === '/pause' ? 'paused' : 'active';
++    if (response.ok && body.status === expected && body.contractId === contractId) {
++      return { status: expected, contractId };
++    }
++    throw new Error(`signal generator ${path.slice(1)} failed: ${response.status}`);
++  }
++
++  private post(path: string, body: unknown): Promise<Response> {
++    return this.fetchImpl(`${this.baseUrl}${path}`, {
++      method: 'POST',
++      headers: {
++        'content-type': 'application/json',
++        authorization: `Bearer ${this.assignSecret}`,
++      },
++      body: JSON.stringify(body),
++    });
++  }
++}
++
++function assignBody(input: SignalGeneratorAssignInput): Record<string, unknown> {
++  const { expiresAt, ...rest } = input;
++  return expiresAt ? { ...rest, expiresAt: expiresAt.toISOString() } : rest;
++}
++
++function errorText(body: Record<string, unknown>): string | null {
++  if (typeof body.reason === 'string') return body.reason;
++  if (typeof body.error === 'string') return body.error;
++  return null;
+ }
+diff --git a/infrastructure/src/persistence/postgres/PgSignalContractRepository.ts b/infrastructure/src/persistence/postgres/PgSignalContractRepository.ts
+index 6dd6d9aa..2e9770cf 100644
+--- a/infrastructure/src/persistence/postgres/PgSignalContractRepository.ts
++++ b/infrastructure/src/persistence/postgres/PgSignalContractRepository.ts
+@@ -1,7 +1,9 @@
+-import { and, desc, eq, sql } from 'drizzle-orm';
++import { and, desc, eq, inArray, isNotNull, lte, sql } from 'drizzle-orm';
+ import type { SignalContractRepository, SignalContractUpdate } from '@project/application';
++import { mlsSubjectKey, validateMlsSubject } from '@project/domain';
+ import type {
+   MailboxSubject,
++  MlsSubject,
+   NewSignalContract,
+   SignalContract,
+   SignalContractBinding,
+@@ -14,8 +16,10 @@ function asStatus(value: string): SignalContractStatus {
+   switch (value) {
+     case 'pending':
+     case 'active':
++    case 'paused':
+     case 'rejected':
+     case 'revoked':
++    case 'expired':
+       return value;
+     default: {
+       const _exhaustive: never = value as never;
+@@ -25,7 +29,7 @@ function asStatus(value: string): SignalContractStatus {
+   }
+ }
+ 
+-function asSubject(value: unknown): MailboxSubject {
++function asMailboxSubject(value: unknown): MailboxSubject {
+   if (!value || typeof value !== 'object' || Array.isArray(value)) {
+     throw new Error('invalid signal_contract subject');
+   }
+@@ -43,6 +47,13 @@ function asSubject(value: unknown): MailboxSubject {
+   };
+ }
+ 
++/** Stored MLS subjects were validated at hire; re-validate so a hand-edited row fails loudly. */
++function asMlsSubject(value: unknown): MlsSubject {
++  const parsed = validateMlsSubject(value);
++  if (!parsed.ok) throw new Error(`invalid signal_contract subject: ${parsed.reason}`);
++  return parsed.value;
++}
++
+ function asBinding(value: unknown): SignalContractBinding {
+   if (value === null || value === undefined) return null;
+   if (typeof value !== 'object' || Array.isArray(value)) {
+@@ -68,22 +79,26 @@ function asInterest(value: unknown): string[] {
+ }
+ 
+ function toRecord(row: SignalContractRow): SignalContract {
+-  if (row.generator !== 'email') {
+-    throw new Error(`invalid signal_contract generator ${row.generator}`);
+-  }
+-  return {
++  const fields = {
+     contractId: row.contractId,
+     userId: row.userId,
+-    generator: 'email',
+-    subject: asSubject(row.subject),
+     binding: asBinding(row.binding),
+     interest: asInterest(row.interest),
+     status: asStatus(row.status),
+     credentialHash: row.credentialHash,
+     rejectedReason: row.rejectedReason,
++    expiresAt: row.expiresAt,
+     createdAt: row.createdAt,
+     updatedAt: row.updatedAt,
+   };
++  switch (row.generator) {
++    case 'email':
++      return { ...fields, generator: 'email', subject: asMailboxSubject(row.subject) };
++    case 'mls':
++      return { ...fields, generator: 'mls', subject: asMlsSubject(row.subject) };
++    default:
++      throw new Error(`invalid signal_contract generator ${row.generator}`);
++  }
+ }
+ 
+ export class PgSignalContractRepository implements SignalContractRepository {
+@@ -102,6 +117,8 @@ export class PgSignalContractRepository implements SignalContractRepository {
+         status: row.status,
+         credentialHash: row.credentialHash,
+         rejectedReason: row.rejectedReason ?? null,
++        expiresAt: row.expiresAt ?? null,
++        subjectKey: row.generator === 'mls' ? mlsSubjectKey(row.subject) : null,
+       })
+       .returning();
+     if (!saved) throw new Error('signal contract was not stored');
+@@ -114,12 +131,18 @@ export class PgSignalContractRepository implements SignalContractRepository {
+       status?: string;
+       credentialHash?: string;
+       rejectedReason?: string | null;
++      expiresAt?: Date | null;
++      binding?: SignalContractBinding;
++      interest?: string[];
+     } = {
+       updatedAt: new Date(),
+     };
+     if (patch.status !== undefined) updates.status = patch.status;
+     if (patch.credentialHash !== undefined) updates.credentialHash = patch.credentialHash;
+     if (patch.rejectedReason !== undefined) updates.rejectedReason = patch.rejectedReason;
++    if (patch.expiresAt !== undefined) updates.expiresAt = patch.expiresAt;
++    if (patch.binding !== undefined) updates.binding = patch.binding;
++    if (patch.interest !== undefined) updates.interest = patch.interest;
+ 
+     const [saved] = await this.db
+       .update(signalContracts)
+@@ -173,4 +196,33 @@ export class PgSignalContractRepository implements SignalContractRepository {
+       .limit(1);
+     return row ? toRecord(row) : null;
+   }
++
++  async findMlsBySubjectKey(userId: string, subjectKey: string): Promise<SignalContract[]> {
++    const rows = await this.db
++      .select()
++      .from(signalContracts)
++      .where(
++        and(
++          eq(signalContracts.userId, userId),
++          eq(signalContracts.generator, 'mls'),
++          eq(signalContracts.subjectKey, subjectKey),
++        ),
++      )
++      .orderBy(desc(signalContracts.updatedAt));
++    return rows.map(toRecord);
++  }
++
++  async findDueToExpire(now: Date): Promise<SignalContract[]> {
++    const rows = await this.db
++      .select()
++      .from(signalContracts)
++      .where(
++        and(
++          inArray(signalContracts.status, ['active', 'paused']),
++          isNotNull(signalContracts.expiresAt),
++          lte(signalContracts.expiresAt, now),
++        ),
++      );
++    return rows.map(toRecord);
++  }
+ }
+diff --git a/infrastructure/src/persistence/postgres/PgSignalRepository.ts b/infrastructure/src/persistence/postgres/PgSignalRepository.ts
+index 275e137d..f54f0f4c 100644
+--- a/infrastructure/src/persistence/postgres/PgSignalRepository.ts
++++ b/infrastructure/src/persistence/postgres/PgSignalRepository.ts
+@@ -77,11 +77,13 @@ function stringOrNull(value: unknown): string | null {
+ function asAnchors(value: unknown): SignalAnchors | null {
+   if (!value || typeof value !== 'object') return null;
+   const record = value as Record<string, unknown>;
++  const address = stringOrNull(record.address);
+   return {
+     contact: stringOrNull(record.contact) ?? stringOrNull(record.contactId),
+     property: stringOrNull(record.property)
+       ?? stringOrNull(record.propertyId)
+-      ?? stringOrNull(record.address),
++      ?? address,
++    ...(address !== null ? { address } : {}),
+   };
+ }
+ 
+diff --git a/infrastructure/src/persistence/postgres/schema/signal-contracts.ts b/infrastructure/src/persistence/postgres/schema/signal-contracts.ts
+index dace19af..4d674529 100644
+--- a/infrastructure/src/persistence/postgres/schema/signal-contracts.ts
++++ b/infrastructure/src/persistence/postgres/schema/signal-contracts.ts
+@@ -1,6 +1,6 @@
+ import { sql } from 'drizzle-orm';
+-import { check, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+-import type { MailboxSubject, SignalContractBinding } from '@project/domain';
++import { check, index, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
++import type { MailboxSubject, MlsSubject, SignalContractBinding } from '@project/domain';
+ import { users } from './users';
+ 
+ export const signalContracts = pgTable(
+@@ -11,21 +11,29 @@ export const signalContracts = pgTable(
+       .notNull()
+       .references(() => users.id),
+     generator: text('generator').notNull(),
+-    subject: jsonb('subject').$type<MailboxSubject>().notNull(),
++    subject: jsonb('subject').$type<MailboxSubject | MlsSubject>().notNull(),
+     binding: jsonb('binding').$type<SignalContractBinding>(),
+     interest: jsonb('interest').$type<string[]>().notNull(),
+     status: text('status').notNull(),
+     credentialHash: text('credential_hash').notNull(),
+     rejectedReason: text('rejected_reason'),
++    /** MLS contracts only: when the contract expires on its own. Null when it does not. */
++    expiresAt: timestamp('expires_at', { withTimezone: true }),
++    /** MLS contracts only: the canonical subject (`mlsSubjectKey`), for one live watch per subject per user. */
++    subjectKey: text('subject_key'),
+     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+   },
+   (t) => [
+     uniqueIndex('signal_contracts_credential_hash_uidx').on(t.credentialHash),
+-    check('signal_contracts_generator_check', sql`${t.generator} in ('email')`),
++    index('signal_contracts_expires_at_idx').on(t.expiresAt),
++    uniqueIndex('signal_contracts_user_subject_key_live_uidx')
++      .on(t.userId, t.subjectKey)
++      .where(sql`${t.subjectKey} is not null and ${t.status} in ('active', 'paused')`),
++    check('signal_contracts_generator_check', sql`${t.generator} in ('email', 'mls')`),
+     check(
+       'signal_contracts_status_check',
+-      sql`${t.status} in ('pending', 'active', 'rejected', 'revoked')`,
++      sql`${t.status} in ('pending', 'active', 'paused', 'rejected', 'revoked', 'expired')`,
+     ),
+   ],
+ );
+diff --git a/src/api/admin-route-permissions.ts b/src/api/admin-route-permissions.ts
+index 4cc93ed2..ea85ed31 100644
+--- a/src/api/admin-route-permissions.ts
++++ b/src/api/admin-route-permissions.ts
+@@ -60,6 +60,7 @@ export const ADMIN_ROUTE_PERMISSIONS: ReadonlyArray<RoutePermissionRule> = [
+   { methods: ['POST'], pattern: /^\/users\/[^/]+\/providers\/(google|microsoft|unipile)\/revalidate-sms\/?$/, resource: 'administration.connections', action: 'update' },
+   { methods: ['GET'], pattern: /^\/users\/[^/]+\/signal-generators\/?$/, resource: 'administration.connections', action: 'read' },
+   { methods: ['POST'], pattern: /^\/users\/[^/]+\/signal-generators\/[^/]+\/scrape\/?$/, resource: 'administration.connections', action: 'create' },
++  { methods: ['POST'], pattern: /^\/users\/[^/]+\/signal-generators\/[^/]+\/(pause|resume)\/?$/, resource: 'administration.connections', action: 'create' },
+   { methods: ['POST'], pattern: /^\/users\/[^/]+\/signal-generators\/?$/, resource: 'administration.connections', action: 'create' },
+   { methods: ['DELETE'], pattern: /^\/users\/[^/]+\/signal-generators\/[^/]+\/?$/, resource: 'administration.connections', action: 'delete' },
+   { methods: ['GET'], pattern: /^\/users\/[^/]+\/?$/, resource: 'user_management', action: 'read' },
+diff --git a/src/api/context.ts b/src/api/context.ts
+index 783ba22b..6c962150 100644
+--- a/src/api/context.ts
++++ b/src/api/context.ts
+@@ -40,6 +40,7 @@ import type {
+   SignalContractRepository,
+   SignalsOnboardingProgressRepository,
+   SignalGeneratorGateway,
++  MlsSignalGeneratorGateway,
+   PromptLibrary,
+   StaffSignalReader,
+   SignalProcessorRegistry,
+@@ -268,6 +269,8 @@ export interface AppContext {
+   signalContractRepository: SignalContractRepository;
+   signalsOnboardingProgressRepository: SignalsOnboardingProgressRepository;
+   signalGeneratorGateway?: SignalGeneratorGateway;
++  /** The MLS scraper signal generator (`SIGNAL_GENERATOR_MLS_BASE_URL`). Unset: MLS hires answer 503. */
++  mlsSignalGeneratorGateway?: MlsSignalGeneratorGateway;
+   promptLibrary: PromptLibrary;
+   staffSignalReader: StaffSignalReader;
+   signalProcessors: SignalProcessorRegistry;
+diff --git a/src/api/routes/admin-signal-generators.test.ts b/src/api/routes/admin-signal-generators.test.ts
+index da9915b9..f6157aac 100644
+--- a/src/api/routes/admin-signal-generators.test.ts
++++ b/src/api/routes/admin-signal-generators.test.ts
+@@ -1,6 +1,6 @@
+ import type { Request, Response } from 'express';
+ import { describe, expect, it, vi } from 'vitest';
+-import { MemorySignalContractRepository } from '@project/application';
++import { MemorySignalContractRepository, type MlsSignalGeneratorGateway } from '@project/application';
+ import type { UserDocument } from '@project/domain';
+ import { createAdminSignalGeneratorRoutes } from './admin-signal-generators';
+ 
+@@ -330,3 +330,197 @@ describe('admin signal generators', () => {
+     expect(enqueueScrape).not.toHaveBeenCalled();
+   });
+ });
++describe('admin signal generators: MLS contracts', () => {
++  const address = {
++    kind: 'property_address',
++    provider: 'mls',
++    address: { houseNumber: '88', streetName: 'Cedar Avenue', city: 'Hamilton', province: 'ON' },
++  };
++  const hireBody = { generator: 'mls', subject: address, binding: { propertyId: 'prop-1' } };
++
++  function mlsGateway(overrides: Partial<MlsSignalGeneratorGateway> = {}): MlsSignalGeneratorGateway {
++    return {
++      assign: vi.fn(async (input: { contractId: string }) => ({ status: 'accepted' as const, contractId: input.contractId })),
++      revoke: vi.fn(async (contractId: string) => ({ status: 'revoked' as const, contractId })),
++      enqueueScrape: vi.fn(async (input: { contractId: string }) => ({ status: 'accepted' as const, contractId: input.contractId })),
++      submitMessage: vi.fn(),
++      pause: vi.fn(async (contractId: string) => ({ status: 'paused' as const, contractId })),
++      resume: vi.fn(async (contractId: string) => ({ status: 'active' as const, contractId })),
++      submitListing: vi.fn(),
++      ...overrides,
++    } as MlsSignalGeneratorGateway;
++  }
++
++  function deps(contracts: MemorySignalContractRepository, gateway?: MlsSignalGeneratorGateway) {
++    return {
++      userRepository: { findById: async (id: string) => (id === 'user-1' ? targetUser() : null) } as never,
++      signalContractRepository: contracts,
++      ...(gateway ? { mlsSignalGeneratorGateway: gateway } : {}),
++    };
++  }
++
++  async function hire(contracts: MemorySignalContractRepository, gateway: MlsSignalGeneratorGateway, body: unknown = hireBody) {
++    return invoke('post', '/users/:id/signal-generators', deps(contracts, gateway), {
++      user: adminUser(),
++      params: { id: 'user-1' },
++      body,
++    });
++  }
++
++  async function act(
++    action: 'pause' | 'resume' | 'scrape',
++    contracts: MemorySignalContractRepository,
++    gateway: MlsSignalGeneratorGateway | undefined,
++    contractId: string,
++    body: unknown = {},
++  ) {
++    return invoke('post', `/users/:id/signal-generators/:contractId/${action}`, deps(contracts, gateway), {
++      user: adminUser(),
++      params: { id: 'user-1', contractId },
++      body,
++    });
++  }
++
++  const contractIdOf = (res: { body: unknown }) => (res.body as { contract: { contractId: string } }).contract.contractId;
++
++  it('hires an address watch on the MLS gateway and lists it with accountId null', async () => {
++    const contracts = new MemorySignalContractRepository();
++    const gateway = mlsGateway();
++    const res = await hire(contracts, gateway, { ...hireBody, expiresAt: '2099-01-01T00:00:00Z' });
++    expect(res.statusCode).toBe(200);
++    expect(res.body).toMatchObject({
++      assignStatus: 'accepted',
++      contract: { generator: 'mls', status: 'active', accountId: null, expiresAt: '2099-01-01T00:00:00.000Z' },
++    });
++    expect(gateway.assign).toHaveBeenCalledWith(
++      expect.objectContaining({ subject: expect.objectContaining({ kind: 'property_address' }), binding: { propertyId: 'prop-1' } }),
++    );
++
++    const list = await invoke('get', '/users/:id/signal-generators', deps(contracts), {
++      user: adminUser(),
++      params: { id: 'user-1' },
++    });
++    expect(list.body).toMatchObject({
++      contracts: [{ generator: 'mls', status: 'active', accountId: null, subject: { kind: 'property_address' } }],
++    });
++    expect(JSON.stringify(list.body)).not.toContain('credential');
++  });
++
++  it('does not call the generator again for the same subject, spelled differently', async () => {
++    const contracts = new MemorySignalContractRepository();
++    const gateway = mlsGateway();
++    const first = await hire(contracts, gateway);
++    const again = await hire(contracts, gateway, {
++      ...hireBody,
++      subject: { ...address, address: { ...address.address, streetName: 'CEDAR AVENUE ', city: 'hamilton' } },
++    });
++    expect(again.statusCode).toBe(200);
++    expect(contractIdOf(again)).toBe(contractIdOf(first));
++    expect(gateway.assign).toHaveBeenCalledOnce();
++  });
++
++  it('answers 400 for an invalid hire and never calls the generator', async () => {
++    const gateway = mlsGateway();
++    for (const body of [
++      { generator: 'mls', subject: { kind: 'neighbourhood', provider: 'mls', centre: { lat: 43.25, lng: -79.87 }, radiusMeters: 3001 } },
++      { ...hireBody, expiresAt: '2020-01-01T00:00:00Z' },
++      { generator: 'mls', subject: { kind: 'neighbourhood', provider: 'mls', centre: { lat: 43.25, lng: -79.87 }, radiusMeters: 500 }, binding: { propertyId: 'prop-1' } },
++    ]) {
++      const res = await hire(new MemorySignalContractRepository(), gateway, body);
++      expect(res.statusCode).toBe(400);
++      expect(res.body).toMatchObject({ error: expect.any(String) });
++    }
++    expect(gateway.assign).not.toHaveBeenCalled();
++  });
++
++  it('answers 503 when the MLS generator is not configured', async () => {
++    const res = await invoke('post', '/users/:id/signal-generators', deps(new MemorySignalContractRepository()), {
++      user: adminUser(),
++      params: { id: 'user-1' },
++      body: hireBody,
++    });
++    expect(res.statusCode).toBe(503);
++  });
++
++  it('pauses and resumes, refuses a scrape while paused, and 409s a hire on the paused subject', async () => {
++    const contracts = new MemorySignalContractRepository();
++    const gateway = mlsGateway();
++    const contractId = contractIdOf(await hire(contracts, gateway));
++
++    const paused = await act('pause', contracts, gateway, contractId);
++    expect(paused.statusCode).toBe(200);
++    expect(paused.body).toEqual({ contract: { contractId, status: 'paused', accountId: null, expiresAt: null } });
++
++    const scrape = await act('scrape', contracts, gateway, contractId);
++    expect(scrape.statusCode).toBe(400);
++    expect(scrape.body).toEqual({ error: 'Signal generator contract is not active' });
++
++    const rehire = await hire(contracts, gateway);
++    expect(rehire.statusCode).toBe(409);
++    expect(rehire.body).toMatchObject({ error: 'A paused contract already exists for this subject' });
++
++    const resumed = await act('resume', contracts, gateway, contractId);
++    expect(resumed.statusCode).toBe(200);
++    expect((await contracts.findById(contractId))?.status).toBe('active');
++
++    const resumeAgain = await act('resume', contracts, gateway, contractId);
++    expect(resumeAgain.statusCode).toBe(400);
++    expect(resumeAgain.body).toEqual({ error: 'Contract cannot be resumed' });
++  });
++
++  it('answers 502 and leaves the status alone when the generator is unreachable', async () => {
++    const contracts = new MemorySignalContractRepository();
++    const contractId = contractIdOf(await hire(contracts, mlsGateway()));
++    const down = mlsGateway({ pause: vi.fn(async () => { throw new Error('connect ECONNREFUSED'); }) });
++    const res = await act('pause', contracts, down, contractId);
++    expect(res.statusCode).toBe(502);
++    expect(res.body).toEqual({ error: 'Failed to forward to signal generator' });
++    expect((await contracts.findById(contractId))?.status).toBe('active');
++  });
++
++  it("answers 404 for another user's contract", async () => {
++    const contracts = new MemorySignalContractRepository();
++    const gateway = mlsGateway();
++    const contractId = contractIdOf(await hire(contracts, gateway));
++    const res = await invoke('post', '/users/:id/signal-generators/:contractId/pause', deps(contracts, gateway), {
++      user: adminUser(),
++      params: { id: 'user-2', contractId },
++    });
++    expect(res.statusCode).toBe(404);
++    expect(gateway.pause).not.toHaveBeenCalled();
++  });
++
++  it('queues an MLS scrape with no days, and refuses contacts', async () => {
++    const contracts = new MemorySignalContractRepository();
++    const gateway = mlsGateway();
++    const contractId = contractIdOf(await hire(contracts, gateway));
++    const res = await act('scrape', contracts, gateway, contractId);
++    expect(res.statusCode).toBe(200);
++    expect(res.body).toEqual({ queued: true });
++    expect(gateway.enqueueScrape).toHaveBeenCalledWith({ contractId });
++
++    const contacts = await act('scrape', contracts, gateway, contractId, { contacts: 5 });
++    expect(contacts.statusCode).toBe(400);
++    expect(contacts.body).toEqual({ error: 'participants is not valid for an MLS contract' });
++  });
++
++  it('revokes an MLS contract on the MLS gateway, and leaves an expired one expired', async () => {
++    const contracts = new MemorySignalContractRepository();
++    const gateway = mlsGateway();
++    const contractId = contractIdOf(await hire(contracts, gateway));
++    const revoke = (id: string) =>
++      invoke('delete', '/users/:id/signal-generators/:contractId', deps(contracts, gateway), {
++        user: adminUser(),
++        params: { id: 'user-1', contractId: id },
++      });
++
++    const res = await revoke(contractId);
++    expect(res.statusCode).toBe(200);
++    expect(res.body).toMatchObject({ contract: { status: 'revoked', accountId: null } });
++    expect(gateway.revoke).toHaveBeenCalledWith(contractId);
++
++    await contracts.update(contractId, { status: 'expired' });
++    const again = await revoke(contractId);
++    expect(again.body).toMatchObject({ contract: { status: 'expired' } });
++  });
++});
+diff --git a/src/api/routes/admin-signal-generators.ts b/src/api/routes/admin-signal-generators.ts
+index 22220e67..e6106507 100644
+--- a/src/api/routes/admin-signal-generators.ts
++++ b/src/api/routes/admin-signal-generators.ts
+@@ -3,12 +3,21 @@ import {
+   AssignSignalContractError,
+   RevokeSignalContractError,
+   assignSignalContract,
++  hireMlsSignalContract,
+   revokeSignalContract,
++  setMlsContractPaused,
++  type MlsSignalGeneratorGateway,
+   type SignalContractRepository,
+   type SignalGeneratorGateway,
+   type UserRepository,
+ } from '@project/application';
+-import { getActiveUnipileAccounts, hasPermission, type UserDocument } from '@project/domain';
++import {
++  getActiveUnipileAccounts,
++  hasPermission,
++  type SignalContract,
++  type SignalContractGenerator,
++  type UserDocument,
++} from '@project/domain';
+ import { sendError } from '../middleware/error-handler';
+ 
+ const MAILBOX_SCRAPE_MIN_DAYS = 1;
+@@ -58,6 +67,22 @@ function participantsFromMailContacts(items: MailContact[]): { contacts: number;
+   return { contacts, participants };
+ }
+ 
++/** What admin sees of a contract. Never the credential or its hash. */
++function contractView(contract: SignalContract) {
++  return {
++    contractId: contract.contractId,
++    generator: contract.generator,
++    status: contract.status,
++    accountId: contract.generator === 'email' ? contract.subject.accountId : null,
++    ...(contract.generator === 'mls' ? { subject: contract.subject } : {}),
++    expiresAt: contract.expiresAt ? contract.expiresAt.toISOString() : null,
++    rejectedReason: contract.rejectedReason,
++    updatedAt: contract.updatedAt.toISOString(),
++  };
++}
++
++const NOT_CONFIGURED = { error: 'Signal generator is not configured' } as const;
++
+ function requireAdmin(
+   req: AdminRequest,
+   res: Response,
+@@ -74,7 +99,10 @@ function requireAdmin(
+ export function createAdminSignalGeneratorRoutes(ctx: {
+   userRepository: UserRepository;
+   signalContractRepository: SignalContractRepository;
++  /** The email signal generator. */
+   signalGeneratorGateway?: SignalGeneratorGateway;
++  /** The MLS scraper signal generator; its own service, URL and secret. */
++  mlsSignalGeneratorGateway?: MlsSignalGeneratorGateway;
+   listMailContactsPage?: (input: {
+     accountId: string;
+     cursor?: string;
+@@ -82,6 +110,8 @@ export function createAdminSignalGeneratorRoutes(ctx: {
+   }) => Promise<MailContactPage>;
+ }): Router {
+   const router = Router({ mergeParams: true });
++  const gatewayFor = (generator: SignalContractGenerator): SignalGeneratorGateway | undefined =>
++    generator === 'mls' ? ctx.mlsSignalGeneratorGateway : ctx.signalGeneratorGateway;
+ 
+   router.get('/users/:id/signal-generators', async (req: Request, res: Response) => {
+     if (!requireAdmin(req as AdminRequest, res, 'read')) return;
+@@ -100,13 +130,7 @@ export function createAdminSignalGeneratorRoutes(ctx: {
+       }));
+       res.json({
+         accounts,
+-        contracts: contracts.map((contract) => ({
+-          contractId: contract.contractId,
+-          status: contract.status,
+-          accountId: contract.subject.accountId,
+-          rejectedReason: contract.rejectedReason,
+-          updatedAt: contract.updatedAt.toISOString(),
+-        })),
++        contracts: contracts.map(contractView),
+       });
+     } catch (error) {
+       sendError(res, 500, 'Failed to list signal generators', error);
+@@ -115,8 +139,12 @@ export function createAdminSignalGeneratorRoutes(ctx: {
+ 
+   router.post('/users/:id/signal-generators', async (req: Request, res: Response) => {
+     if (!requireAdmin(req as AdminRequest, res, 'create')) return;
++    if (req.body?.generator === 'mls') {
++      await hireMls(req, res);
++      return;
++    }
+     if (!ctx.signalGeneratorGateway) {
+-      res.status(503).json({ error: 'Signal generator is not configured' });
++      res.status(503).json(NOT_CONFIGURED);
+       return;
+     }
+     const accountId = typeof req.body?.accountId === 'string' ? req.body.accountId.trim() : '';
+@@ -138,7 +166,7 @@ export function createAdminSignalGeneratorRoutes(ctx: {
+         contract: {
+           contractId: result.contract.contractId,
+           status: result.contract.status,
+-          accountId: result.contract.subject.accountId,
++          accountId: result.contract.generator === 'email' ? result.contract.subject.accountId : null,
+           rejectedReason: result.contract.rejectedReason,
+         },
+       });
+@@ -153,8 +181,8 @@ export function createAdminSignalGeneratorRoutes(ctx: {
+ 
+   router.delete('/users/:id/signal-generators/:contractId', async (req: Request, res: Response) => {
+     if (!requireAdmin(req as AdminRequest, res, 'delete')) return;
+-    if (!ctx.signalGeneratorGateway) {
+-      res.status(503).json({ error: 'Signal generator is not configured' });
++    if (!ctx.signalGeneratorGateway && !ctx.mlsSignalGeneratorGateway) {
++      res.status(503).json(NOT_CONFIGURED);
+       return;
+     }
+     try {
+@@ -164,10 +192,15 @@ export function createAdminSignalGeneratorRoutes(ctx: {
+         res.status(404).json({ error: 'Contract not found' });
+         return;
+       }
++      const gateway = gatewayFor(existing.generator);
++      if (!gateway) {
++        res.status(503).json(NOT_CONFIGURED);
++        return;
++      }
+       const revoked = await revokeSignalContract(
+         {
+           signalContractRepository: ctx.signalContractRepository,
+-          signalGeneratorGateway: ctx.signalGeneratorGateway,
++          signalGeneratorGateway: gateway,
+         },
+         { contractId },
+       );
+@@ -175,7 +208,8 @@ export function createAdminSignalGeneratorRoutes(ctx: {
+         contract: {
+           contractId: revoked.contractId,
+           status: revoked.status,
+-          accountId: revoked.subject.accountId,
++          accountId: revoked.generator === 'email' ? revoked.subject.accountId : null,
++          expiresAt: revoked.expiresAt ? revoked.expiresAt.toISOString() : null,
+         },
+       });
+     } catch (error) {
+@@ -189,6 +223,17 @@ export function createAdminSignalGeneratorRoutes(ctx: {
+ 
+   router.post('/users/:id/signal-generators/:contractId/scrape', async (req: Request, res: Response) => {
+     if (!requireAdmin(req as AdminRequest, res, 'create')) return;
++    let found: SignalContract | null;
++    try {
++      found = await ctx.signalContractRepository.findById(String(req.params.contractId ?? ''));
++    } catch (error) {
++      sendError(res, 500, 'Failed to queue mailbox scrape', error);
++      return;
++    }
++    if (found?.generator === 'mls' && found.userId === String(req.params.id ?? '')) {
++      await scrapeMls(found, req, res);
++      return;
++    }
+     if (!ctx.signalGeneratorGateway) {
+       res.status(503).json({ error: 'Signal generator is not configured' });
+       return;
+@@ -224,8 +269,8 @@ export function createAdminSignalGeneratorRoutes(ctx: {
+     }
+     try {
+       const contractId = String(req.params.contractId ?? '');
+-      const existing = await ctx.signalContractRepository.findById(contractId);
+-      if (!existing || existing.userId !== String(req.params.id ?? '')) {
++      const existing = found;
++      if (!existing || existing.userId !== String(req.params.id ?? '') || existing.generator !== 'email') {
+         res.status(404).json({ error: 'Contract not found' });
+         return;
+       }
+@@ -291,5 +336,139 @@ export function createAdminSignalGeneratorRoutes(ctx: {
+     }
+   });
+ 
++  for (const action of ['pause', 'resume'] as const) {
++    router.post(`/users/:id/signal-generators/:contractId/${action}`, async (req: Request, res: Response) => {
++      if (!requireAdmin(req as AdminRequest, res, 'create')) return;
++      try {
++        const userId = String(req.params.id ?? '');
++        const contractId = String(req.params.contractId ?? '');
++        const existing = await ctx.signalContractRepository.findById(contractId);
++        if (!existing || existing.userId !== userId) {
++          res.status(404).json({ error: 'Contract not found' });
++          return;
++        }
++        if (!ctx.mlsSignalGeneratorGateway) {
++          res.status(503).json(NOT_CONFIGURED);
++          return;
++        }
++        const result = await setMlsContractPaused(
++          {
++            signalContractRepository: ctx.signalContractRepository,
++            signalGeneratorGateway: ctx.mlsSignalGeneratorGateway,
++          },
++          { userId, contractId, paused: action === 'pause' },
++        );
++        switch (result.kind) {
++          case 'ok':
++            res.json({
++              contract: {
++                contractId: result.contract.contractId,
++                status: result.contract.status,
++                accountId: null,
++                expiresAt: result.contract.expiresAt ? result.contract.expiresAt.toISOString() : null,
++              },
++            });
++            return;
++          case 'not_found':
++            res.status(404).json({ error: 'Contract not found' });
++            return;
++          case 'cannot':
++            res.status(400).json({ error: result.error });
++            return;
++          case 'forward_failed':
++            res.status(502).json({ error: result.error });
++            return;
++          default: {
++            const exhaustive: never = result;
++            sendError(res, 500, `Failed to ${action} signal generator`, exhaustive);
++            return;
++          }
++        }
++      } catch (error) {
++        sendError(res, 500, `Failed to ${action} signal generator`, error);
++      }
++    });
++  }
++
++  async function hireMls(req: Request, res: Response): Promise<void> {
++    if (!ctx.mlsSignalGeneratorGateway) {
++      res.status(503).json(NOT_CONFIGURED);
++      return;
++    }
++    try {
++      const userId = String(req.params.id ?? '');
++      if (!(await ctx.userRepository.findById(userId))) {
++        res.status(404).json({ error: 'User not found' });
++        return;
++      }
++      const result = await hireMlsSignalContract(
++        {
++          signalContractRepository: ctx.signalContractRepository,
++          signalGeneratorGateway: ctx.mlsSignalGeneratorGateway,
++        },
++        { userId, body: req.body },
++      );
++      switch (result.kind) {
++        case 'invalid':
++          res.status(400).json({ error: result.reason });
++          return;
++        case 'paused_exists':
++          res.status(409).json({
++            error: 'A paused contract already exists for this subject',
++            contract: contractView(result.contract),
++          });
++          return;
++        case 'hired':
++          res.status(result.assignStatus === 'accepted' ? 200 : 202).json({
++            assignStatus: result.assignStatus,
++            contract: contractView(result.contract),
++          });
++          return;
++        default: {
++          const exhaustive: never = result;
++          sendError(res, 500, 'Failed to assign signal generator', exhaustive);
++          return;
++        }
++      }
++    } catch (error) {
++      sendError(res, 500, 'Failed to assign signal generator', error);
++    }
++  }
++
++  /** MLS scrape: read the watched source now. No `days`; `contacts` is mail-only. */
++  async function scrapeMls(contract: SignalContract, req: Request, res: Response): Promise<void> {
++    if (req.body?.contacts !== undefined) {
++      res.status(400).json({ error: 'participants is not valid for an MLS contract' });
++      return;
++    }
++    if (!ctx.mlsSignalGeneratorGateway) {
++      res.status(503).json(NOT_CONFIGURED);
++      return;
++    }
++    const expired = contract.expiresAt !== null && contract.expiresAt.getTime() <= Date.now();
++    if (contract.status !== 'active' || expired) {
++      res.status(400).json({ error: 'Signal generator contract is not active' });
++      return;
++    }
++    try {
++      const queued = await ctx.mlsSignalGeneratorGateway.enqueueScrape({ contractId: contract.contractId });
++      switch (queued.status) {
++        case 'accepted':
++          res.json({ queued: true });
++          return;
++        case 'busy':
++          res.status(409).json({ error: 'A scrape is already running for this contract' });
++          return;
++        default: {
++          const exhaustive: never = queued;
++          sendError(res, 500, 'Failed to queue MLS scrape', exhaustive);
++          return;
++        }
++      }
++    } catch (error) {
++      sendError(res, 502, 'Failed to forward to signal generator', error);
++    }
++  }
++
+   return router;
+ }
+diff --git a/src/api/routes/admin.ts b/src/api/routes/admin.ts
+index a531ebef..a6c980f0 100644
+--- a/src/api/routes/admin.ts
++++ b/src/api/routes/admin.ts
+@@ -496,6 +496,7 @@ export function createAdminRoutes(ctx: AppContext): Router {
+       userRepository: ctx.userRepository,
+       signalContractRepository: ctx.signalContractRepository,
+       signalGeneratorGateway: ctx.signalGeneratorGateway,
++      mlsSignalGeneratorGateway: ctx.mlsSignalGeneratorGateway,
+       listMailContactsPage: ctx.unipileListMailContactsPage,
+     }),
+   );
+diff --git a/src/api/routes/signals.test.ts b/src/api/routes/signals.test.ts
+index c12bef8b..d607475b 100644
+--- a/src/api/routes/signals.test.ts
++++ b/src/api/routes/signals.test.ts
+@@ -10,7 +10,12 @@ import {
+   type QueueGateway,
+   type SignalRepository,
+ } from '@project/application';
+-import { SIGNAL_UNRESOLVED_MESSAGE, type UserDocument } from '@project/domain';
++import {
++  SIGNAL_UNRESOLVED_MESSAGE,
++  type MlsSignalContract,
++  type SignalContract,
++  type UserDocument,
++} from '@project/domain';
+ import { __setSignalRedactionEngineForTests } from '@worthington/pii-scrub';
+ import { createSignalsRoutes } from './signals';
+ import type { SignalsAuthenticatedRequest } from '../middleware/signals-auth';
+@@ -480,3 +485,177 @@ describe('POST /signals', () => {
+     expect(res.body).toMatchObject({ error: 'contractId does not match credential' });
+   });
+ });
++
++describe('POST /signals from an MLS signal generator', () => {
++  const contractId = '33333333-3333-4333-8333-333333333333';
++  const credential = 'mls-generator-credential';
++
++  function mlsContract(binding: MlsSignalContract['binding'], subject: MlsSignalContract['subject']): MlsSignalContract {
++    return {
++      contractId,
++      userId: 'user-1',
++      generator: 'mls',
++      subject,
++      binding,
++      interest: ['property_baseline', 'listing_inventory'],
++      status: 'active',
++      credentialHash: hashSignalCredential(credential),
++      rejectedReason: null,
++      expiresAt: null,
++      createdAt: new Date('2026-11-25T20:00:00Z'),
++      updatedAt: new Date('2026-11-25T20:00:00Z'),
++    };
++  }
++
++  const addressSubject: MlsSignalContract['subject'] = {
++    kind: 'property_address',
++    provider: 'mls',
++    address: { houseNumber: '88', streetName: 'Cedar Avenue', city: 'Hamilton', province: 'ON', country: 'CA' },
++  };
++  const neighbourhoodSubject: MlsSignalContract['subject'] = {
++    kind: 'neighbourhood',
++    provider: 'mls',
++    centre: { lat: 43.2557, lng: -79.8711 },
++    radiusMeters: 1500,
++  };
++
++  /** A contract repository holding one contract, found by its credential hash. */
++  function contractsWith(contract: SignalContract) {
++    return {
++      async findByCredentialHash(hash: string) {
++        return hash === contract.credentialHash ? contract : null;
++      },
++    } as unknown as MemorySignalContractRepository;
++  }
++
++  function envelope(overrides: Record<string, unknown> = {}): string {
++    return JSON.stringify({
++      schema: 'worthington.mls_signal.v1',
++      tier: 'third_party',
++      priority: 'normal',
++      eventType: 'property_baseline',
++      observedAt: '2026-11-25T20:15:00.000Z',
++      provider: 'mls',
++      contract: { contractId, subject: addressSubject },
++      listing: { listingKey: 'TEST:X1234567', listPrice: 799000, listingStatus: 'active' },
++      diff: [],
++      ...overrides,
++    });
++  }
++
++  function listingBody(content: Record<string, unknown>, overrides: Record<string, unknown> = {}) {
++    return {
++      contractId,
++      signalType: 'listing',
++      sourceType: 'mls',
++      sourceId: 'mls:TEST:X1234567:property_baseline:0123456789abcdef',
++      sender: 'Cedar & Co Realty',
++      subject: '88 Cedar Avenue, Hamilton — baseline (1 listing)',
++      receivedAt: '2026-11-25T20:15:00.000Z',
++      content: {
++        body: envelope(),
++        contactId: null,
++        propertyId: null,
++        opportunityId: null,
++        address: '88 Cedar Avenue, Hamilton, ON, CA',
++        property: '88 Cedar Avenue, Hamilton',
++        ...content,
++      },
++      ...overrides,
++    };
++  }
++
++  async function submit(contract: SignalContract, body: unknown, signalRepository = repo()) {
++    return post(
++      {
++        signalRepository,
++        queueGateway: queue(),
++        signalContractRepository: contractsWith(contract),
++        userRepository: { findById: async () => user() },
++      },
++      { signalCredential: credential, body },
++    );
++  }
++
++  it('accepts a listing/mls signal and keeps the property and address anchors', async () => {
++    let stored: unknown;
++    const signals = repo({
++      async insert(row) {
++        stored = row.anchors;
++        return repo().insert(row);
++      },
++    });
++    const res = await submit(mlsContract({ propertyId: 'prop-1' }, addressSubject), listingBody({ propertyId: 'prop-1' }), signals);
++    expect(res.statusCode).toBe(201);
++    expect(res.body).toMatchObject({ status: 'queued' });
++    expect(stored).toEqual({
++      contact: null,
++      property: '88 Cedar Avenue, Hamilton',
++      address: '88 Cedar Avenue, Hamilton, ON, CA',
++    });
++  });
++
++  it('accepts the property anchor on an unbound neighbourhood watch', async () => {
++    const res = await submit(mlsContract(null, neighbourhoodSubject), listingBody({}, {
++      sourceId: 'mls:TEST:X1234567:listing_inventory:0123456789abcdef',
++    }));
++    expect(res.statusCode).toBe(201);
++  });
++
++  it('still refuses binding ids on an unbound MLS watch', async () => {
++    const res = await submit(mlsContract(null, neighbourhoodSubject), listingBody({ propertyId: 'prop-9' }));
++    expect(res.statusCode).toBe(400);
++    expect(res.body).toMatchObject({ error: 'propertyId does not match contract binding' });
++  });
++
++  it('refuses an email signal on an MLS contract', async () => {
++    const res = await submit(mlsContract(null, neighbourhoodSubject), listingBody({}, { signalType: 'email' }));
++    expect(res.statusCode).toBe(400);
++    expect(res.body).toMatchObject({ error: 'signalType does not match contract' });
++  });
++
++  it('refuses a listing signal on an email contract', async () => {
++    const emailContract: SignalContract = {
++      ...mlsContract(null, neighbourhoodSubject),
++      generator: 'email',
++      subject: { kind: 'mailbox', provider: 'unipile', accountId: 'acc-1' },
++    };
++    const res = await submit(emailContract, listingBody({ property: null, address: null }));
++    expect(res.statusCode).toBe(400);
++    expect(res.body).toMatchObject({ error: 'signalType does not match contract' });
++  });
++
++  it('returns 422 when the envelope names another contract', async () => {
++    const res = await submit(
++      mlsContract(null, neighbourhoodSubject),
++      listingBody({ body: envelope({ contract: { contractId: '44444444-4444-4444-8444-444444444444' } }) }),
++    );
++    expect(res.statusCode).toBe(422);
++    expect(res.body).toMatchObject({ error: 'unresolved', message: 'listing envelope is invalid: contract.contractId' });
++  });
++
++  it('returns 422 with a listing reason for a malformed envelope', async () => {
++    const res = await submit(mlsContract(null, neighbourhoodSubject), listingBody({ body: envelope({ schema: 'something-else' }) }));
++    expect(res.statusCode).toBe(422);
++    expect(res.body).toMatchObject({ error: 'unresolved', message: 'listing envelope is invalid: schema' });
++  });
++
++  it('refuses the credential once expiresAt has passed, before the expiry job marks the row', async () => {
++    const lapsed = { ...mlsContract(null, neighbourhoodSubject), expiresAt: new Date(Date.now() - 1_000) };
++    const res = await submit(lapsed, listingBody({}));
++    expect(res.statusCode).toBe(401);
++    expect(res.body).toMatchObject({ error: 'Invalid generator credential' });
++  });
++
++  it('accepts the credential while expiresAt is still ahead', async () => {
++    const live = { ...mlsContract(null, neighbourhoodSubject), expiresAt: new Date(Date.now() + 60_000) };
++    const res = await submit(live, listingBody({}));
++    expect(res.statusCode).toBe(201);
++  });
++
++  it("refuses a paused contract's credential", async () => {
++    const paused = { ...mlsContract(null, neighbourhoodSubject), status: 'paused' as const };
++    const res = await submit(paused, listingBody({}));
++    expect(res.statusCode).toBe(401);
++  });
++});
+diff --git a/src/api/routes/signals.ts b/src/api/routes/signals.ts
+index 370bde3d..9668f14d 100644
+--- a/src/api/routes/signals.ts
++++ b/src/api/routes/signals.ts
+@@ -13,7 +13,7 @@ import {
+   type QueueGateway,
+   type UserRepository,
+ } from '@project/application';
+-import type { SignalContract, UserDocument } from '@project/domain';
++import { SIGNAL_CONTRACT_SUBMIT, type SignalContract, type UserDocument } from '@project/domain';
+ import type { SignalsAuthenticatedRequest } from '../middleware/signals-auth';
+ import { sendError } from '../middleware/error-handler';
+ 
+@@ -36,21 +36,44 @@ function assertContractSubmit(
+   if (body.contractId !== contract.contractId) {
+     throw new IngestSignalInvalidError('contractId does not match credential');
+   }
+-  if (body.signalType !== 'email') {
++  const expected = SIGNAL_CONTRACT_SUBMIT[contract.generator];
++  if (body.signalType !== expected.signalType) {
+     throw new IngestSignalInvalidError('signalType does not match contract');
+   }
+-  if (body.sourceType !== 'unipile') {
++  if (body.sourceType !== expected.sourceType) {
+     throw new IngestSignalInvalidError('sourceType does not match contract');
+   }
+   if (contract.binding === null && isRecord(body.content)) {
+     const content = body.content;
+-    for (const key of ['contactId', 'propertyId', 'opportunityId', 'contact', 'property'] as const) {
++    // An unbound contract never carries binding ids. An MLS watch still sends its property anchor
++    // (the listing's civic line): that is how Identify can attach it to a property.
++    const keys = contract.generator === 'mls'
++      ? ['contactId', 'propertyId', 'opportunityId'] as const
++      : ['contactId', 'propertyId', 'opportunityId', 'contact', 'property'] as const;
++    for (const key of keys) {
+       const value = content[key];
+       if (value !== undefined && value !== null) {
+         throw new IngestSignalInvalidError(`${key} does not match contract binding`);
+       }
+     }
+   }
++  if (contract.generator === 'mls') assertListingEnvelopeContract(body, contract.contractId);
++}
++
++/** The envelope's contract echo must be the contract the credential belongs to. */
++function assertListingEnvelopeContract(body: Record<string, unknown>, contractId: string): void {
++  const content = isRecord(body.content) ? body.content : null;
++  if (typeof content?.body !== 'string') return; // field validation reports the missing body
++  let envelope: unknown;
++  try {
++    envelope = JSON.parse(content.body);
++  } catch {
++    return; // the listing gate refuses a body that is not JSON
++  }
++  const echoed = isRecord(envelope) && isRecord(envelope.contract) ? envelope.contract.contractId : undefined;
++  if (echoed !== undefined && echoed !== contractId) {
++    throw new SignalUnresolvedError('listing envelope is invalid: contract.contractId');
++  }
+ }
+ 
+ export function createSignalsRoutes(ctx: {
+@@ -76,7 +99,9 @@ export function createSignalsRoutes(ctx: {
+         const contract = await ctx.signalContractRepository.findByCredentialHash(
+           hashSignalCredential(credential),
+         );
+-        if (!contract || contract.status !== 'active') {
++        // Past expiresAt counts as expired before the expiry job has marked the row.
++        const pastExpiry = contract?.expiresAt != null && contract.expiresAt.getTime() <= Date.now();
++        if (!contract || contract.status !== 'active' || pastExpiry) {
+           res.status(401).json({ error: 'Invalid generator credential' });
+           return;
+         }
+diff --git a/src/server.ts b/src/server.ts
+index 4fbe81ae..83282472 100644
+--- a/src/server.ts
++++ b/src/server.ts
+@@ -272,6 +272,7 @@ import {
+   createGeminiMemoryEmbedder,
+   EmailSignalProcessor,
+   LinkedInSignalProcessor,
++  ListingSignalProcessor,
+   RawSignalProcessor,
+   SignalProcessorRegistry,
+   formatErrorWithCause,
+@@ -312,6 +313,7 @@ import {
+   CsvContactImportWorker,
+   LeadQualOutboundSendWorker,
+   SendQueueDrainWorker,
++  SignalContractExpiryWorker,
+   OnboardingClientDiscoveryWorker,
+   OnboardingSenderJudgeWorker,
+   OnboardingRelationshipWorker,
+@@ -532,12 +534,18 @@ function buildRepositories(client: DrizzleClient) {
+ const pipelineRepos = buildRepositories(pipelineDb);
+ const appRepos = buildRepositories(appDb);
+ 
+-const signalGeneratorGateway = (() => {
+-  const baseUrl = process.env.SIGNAL_GENERATOR_BASE_URL?.trim();
+-  const assignSecret = process.env.SIGNAL_GENERATOR_ASSIGN_SECRET?.trim();
++/** A generator gateway from `<prefix>_BASE_URL` and `<prefix>_ASSIGN_SECRET`; undefined unless both are set. */
++function signalGeneratorGatewayFromEnv(prefix: string): HttpSignalGeneratorGateway | undefined {
++  const baseUrl = process.env[`${prefix}_BASE_URL`]?.trim();
++  const assignSecret = process.env[`${prefix}_ASSIGN_SECRET`]?.trim();
+   if (!baseUrl || !assignSecret) return undefined;
+   return new HttpSignalGeneratorGateway({ baseUrl, assignSecret });
+-})();
++}
++
++/** The email signal generator. */
++const signalGeneratorGateway = signalGeneratorGatewayFromEnv('SIGNAL_GENERATOR');
++/** The MLS scraper signal generator: its own service, URL and secret. */
++const mlsSignalGeneratorGateway = signalGeneratorGatewayFromEnv('SIGNAL_GENERATOR_MLS');
+ 
+ const {
+   userRepository,
+@@ -903,6 +911,7 @@ function buildSignalProcessors(
+       userRepository,
+     }),
+     linkedin: new LinkedInSignalProcessor(),
++    listing: new ListingSignalProcessor(),
+   });
+ }
+ 
+@@ -1723,6 +1732,7 @@ const app = createApp({
+   signalContractRepository: appRepos.signalContractRepository,
+   signalsOnboardingProgressRepository: appRepos.signalsOnboardingProgressRepository,
+   signalGeneratorGateway,
++  mlsSignalGeneratorGateway,
+   promptLibrary: appRepos.promptLibrary,
+   staffSignalReader: appRepos.signalRepository,
+   signalProcessors: appSignalProcessors,
+@@ -2341,6 +2351,12 @@ const workers = [
+     emailThreadRepository,
+     sink: mailQueueSink,
+   }),
++  new SignalContractExpiryWorker({
++    signalContractRepository: appRepos.signalContractRepository,
++    gatewayFor: (contract) =>
++      (contract.generator === 'mls' ? mlsSignalGeneratorGateway : signalGeneratorGateway) ?? null,
++    intervalMs: Number(process.env.SIGNAL_CONTRACT_EXPIRY_INTERVAL_MS ?? 5 * 60_000),
++  }),
+   new ImapInboxPollWorker({
+     userRepository,
+     queueGateway,
+diff --git a/src/workers/index.ts b/src/workers/index.ts
+index 6995f55a..76898b3f 100644
+--- a/src/workers/index.ts
++++ b/src/workers/index.ts
+@@ -31,6 +31,7 @@ export { MorningDigestWorker, scheduleDigest, unscheduleDigest } from './morning
+ export { ImapInboxPollWorker } from './imap-inbox-poll';
+ export { LeadQualOutboundSendWorker } from './lead-qual-outbound-send';
+ export { SendQueueDrainWorker } from './send-queue-drain';
++export { SignalContractExpiryWorker } from './signal-contract-expiry';
+ export { OnboardingClientDiscoveryWorker } from './onboarding-client-discovery';
+ export { OnboardingSenderJudgeWorker } from './onboarding-sender-judge';
+ export { OnboardingRelationshipWorker } from './onboarding-relationship';
+diff --git a/src/workers/signal-contract-expiry.ts b/src/workers/signal-contract-expiry.ts
+new file mode 100644
+index 00000000..dacee619
+--- /dev/null
++++ b/src/workers/signal-contract-expiry.ts
+@@ -0,0 +1,59 @@
++import type { ExpireSignalContractsDeps } from '@project/application';
++import { expireDueSignalContracts } from '@project/application';
++import { worker as log } from '../logger';
++
++const DEFAULT_INTERVAL_MS = 5 * 60_000;
++const MIN_INTERVAL_MS = 10_000;
++
++/**
++ * Expires signal generator contracts past their `expiresAt` (MLS hires can carry one): marks them
++ * `expired`, replaces the credential hash, and revokes them on the generator. Same start/stop
++ * shape as SendQueueDrainWorker.
++ */
++export class SignalContractExpiryWorker {
++  private timer: NodeJS.Timeout | null = null;
++  private isRunning = false;
++  private processing = false;
++  private readonly intervalMs: number;
++
++  constructor(
++    private readonly deps: ExpireSignalContractsDeps & { intervalMs?: number; now?: () => Date },
++  ) {
++    this.intervalMs = Math.max(MIN_INTERVAL_MS, deps.intervalMs ?? DEFAULT_INTERVAL_MS);
++  }
++
++  async start(): Promise<void> {
++    if (this.isRunning) return;
++    this.isRunning = true;
++    await this.tick();
++    this.timer = setInterval(() => {
++      void this.tick();
++    }, this.intervalMs);
++    log.log(`SignalContractExpiryWorker started (interval=${this.intervalMs}ms)`);
++  }
++
++  async stop(): Promise<void> {
++    if (!this.isRunning) return;
++    this.isRunning = false;
++    if (this.timer) {
++      clearInterval(this.timer);
++      this.timer = null;
++    }
++    log.log('SignalContractExpiryWorker stopped');
++  }
++
++  async tick(): Promise<void> {
++    if (!this.isRunning || this.processing) return;
++    this.processing = true;
++    try {
++      const expired = await expireDueSignalContracts(this.deps, this.deps.now?.() ?? new Date());
++      if (expired.length > 0) {
++        log.log(`SignalContractExpiryWorker expired ${expired.length} contract(s)`);
++      }
++    } catch (error) {
++      log.error({ error }, 'SignalContractExpiryWorker tick failed');
++    } finally {
++      this.processing = false;
++    }
++  }
++}

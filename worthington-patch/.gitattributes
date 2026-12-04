@@ -1,0 +1,2 @@
+# git apply needs the patch byte for byte: never convert its line endings.
+*.patch -text
