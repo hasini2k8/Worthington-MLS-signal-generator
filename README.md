@@ -41,7 +41,7 @@ MLS_FIXTURE_FILE=samples/mls-fixture.json npm run generator   # fixture data; dr
 | Geocoder: `none` (default) or `nominatim` | `src/signal/geo.js` |
 | Acceptance tests (stub `/signals`) | `test/signal.test.js` |
 
-**Hosting:** the generator is one Docker container that needs to be always on, run as a single instance, keep a disk at `/data`, and have a public HTTPS address. It is hosted on **Railway** next to Worthington's API ([`railway.toml`](railway.toml), set up in [`docs/hosting.md`](docs/hosting.md)). For a demo before that, it runs on any computer behind a free Cloudflare tunnel. What Worthington must change to accept MLS signals is in [`docs/worthington-mls-changes.md`](docs/worthington-mls-changes.md).
+**Hosting:** the generator is one Docker container that needs to be always on, run as a single instance, keep a disk at `/data`, and have a public HTTPS address. It is hosted on **Railway** at `https://mls-generator-production.up.railway.app` (one service with a 1 GB volume at `/data`; [`railway.toml`](railway.toml), set up in [`docs/hosting.md`](docs/hosting.md)). Worthington can move it into its own Railway project the same way. What Worthington must change to accept MLS signals is in [`docs/worthington-mls-changes.md`](docs/worthington-mls-changes.md).
 
 Choices the spec left open, which are easy to change:
 - **Adapter.** `realtor_ca` is the default for `"provider": "mls"`. It reads the realtor.ca map for a bounding box around the circle, then applies the exact haversine radius here. A page that hits `REALTOR_CA_MAX_LISTINGS` (500) is reported `complete: false`, so a dense circle fails instead of sending a partial inventory. Raise the cap for dense areas.

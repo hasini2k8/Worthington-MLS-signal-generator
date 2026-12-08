@@ -130,7 +130,7 @@ Each line names where the requirement lives and the test that covers it (`test/s
 | Pre-flight `npm run doctor` (settings, storage, Apify credential, Worthington reachable, port) | ✅ | `scripts/doctor.js`, run against the real Apify key |
 | Graceful SIGTERM: stop taking work, stop at a listing boundary, retry unsent soon with the same sourceIds | ✅ | `index.js`, `engine.draining` · *shutdown drain…* |
 | End-to-end over HTTP against a stand-in `/signals` (21 checks) | ✅ | `npm run e2e` |
-| Container: non-root user, `/data` volume (0700, owned by `node` via the entrypoint), health check, `STOPSIGNAL SIGTERM` | ✅ built; hosted on Railway next to Worthington's API ([`hosting.md`](./hosting.md)), with a Cloudflare tunnel for demos until then | `Dockerfile`, `scripts/docker-entrypoint.sh`, `railway.toml` |
+| Container: non-root user, `/data` volume (0700, owned by `node` via the entrypoint), health check, `STOPSIGNAL SIGTERM` | ✅ built and running on Railway (`mls-generator-production.up.railway.app`, 1 GB volume at `/data`; [`hosting.md`](./hosting.md)) | `Dockerfile`, `scripts/docker-entrypoint.sh`, `railway.toml` |
 
 ## Beyond the spec (optional, off by default)
 

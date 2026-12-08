@@ -20,7 +20,8 @@ COPY scripts/doctor.js ./scripts/doctor.js
 COPY scripts/docker-entrypoint.sh /usr/local/bin/entrypoint
 RUN apk add --no-cache su-exec && sed -i 's/\r$//' /usr/local/bin/entrypoint && chmod +x /usr/local/bin/entrypoint \
  && mkdir -p /data && chown node:node /data
-VOLUME ["/data"]
+# Mount a volume at /data (docker run -v mls-data:/data, or the host's volume setting). No VOLUME line:
+# Railway refuses Dockerfiles that declare one.
 
 EXPOSE 8791
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
