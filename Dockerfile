@@ -15,7 +15,7 @@ COPY src ./src
 COPY scripts/doctor.js ./scripts/doctor.js
 
 # Watches (with contract credentials) and snapshots live on a volume, owned by the unprivileged user.
-# Hosts such as Fly.io mount volumes owned by root, so the entrypoint fixes ownership as root and
+# Hosts such as Railway mount volumes owned by root, so the entrypoint fixes ownership as root and
 # then runs the generator as "node" (su-exec keeps it PID 1, so SIGTERM still reaches Node).
 COPY scripts/docker-entrypoint.sh /usr/local/bin/entrypoint
 RUN apk add --no-cache su-exec && sed -i 's/\r$//' /usr/local/bin/entrypoint && chmod +x /usr/local/bin/entrypoint \

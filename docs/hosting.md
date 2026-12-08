@@ -13,13 +13,13 @@ Secrets on every host: `SIGNAL_GENERATOR_ASSIGN_SECRET` and `REALTOR_CA_APIFY_TO
 
 ## Options
 
-### 1. Worthington runs it (recommended for production)
+### 1. Railway, next to Worthington's API (production)
 
 Worthington already runs its API and workers on its own hosting, and it is the only caller of the generator. Running the container next to the API is the simplest setup: no second account, no public origin to keep in sync, and the assign secret never leaves Worthington's secret store.
 
 What to hand over: this repo (or the built image), the four needs above, and the settings in section 0 of [`worthington-mls-changes.md`](./worthington-mls-changes.md). On Railway, [`railway.toml`](../railway.toml) builds the `Dockerfile`, keeps one replica and checks `/health`. Add a volume mounted at `/data` and the two secrets in the service settings, set `API_BASE_URL` to Worthington's API origin, then give the service's public address and the assign secret to the API as `SIGNAL_GENERATOR_MLS_BASE_URL` and `SIGNAL_GENERATOR_MLS_ASSIGN_SECRET`.
 
-### 2. Your own computer with a Cloudflare tunnel (free, for demos and testing)
+### 2. Any computer with a Cloudflare tunnel (free, for demos and testing)
 
 No account or card is needed for a quick tunnel. The computer has to stay on, and the address changes each time the tunnel restarts, so this is for a demo or the staging test, not for production.
 
@@ -32,10 +32,6 @@ cloudflared tunnel --url http://localhost:8791
 `cloudflared` prints an `https://<words>.trycloudflare.com` address. Give that to Worthington as `SIGNAL_GENERATOR_MLS_BASE_URL`. Without Docker, `npm run generator` with the same `.env` works too (state then goes to `data/`).
 
 For a fixed address, a named tunnel (a free Cloudflare account and a domain) keeps the same hostname across restarts.
-
-### 3. Fly.io (the original setup)
-
-`fly.toml` and `scripts/set-fly-secrets.ps1` still work as written: one always-on machine in Toronto with a 1 GB volume. Fly's free trial has ended on the account that hosted `worthington-mls-generator.fly.dev`, so that address is offline until a card is added there. Fly's running cost for this setup is a few dollars a month.
 
 ### Free hosts that do not fit as they are
 
