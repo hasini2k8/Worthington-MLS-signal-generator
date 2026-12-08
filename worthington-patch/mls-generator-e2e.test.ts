@@ -22,8 +22,8 @@ import { HttpSignalGeneratorGateway } from '../../infrastructure/src/generators/
 import { createAdminSignalGeneratorRoutes } from '../api/routes/admin-signal-generators';
 import { createSignalsRoutes } from '../api/routes/signals';
 
-// The generator repo (hasini2k8/Worthington-MLS-generator), checked out next to Worthington by default.
-const GEN = process.env.MLS_GENERATOR_DIR ?? join(process.cwd(), '..', 'Worthington-MLS-generator');
+// The generator repo (hasini2k8/Worthington-MLS-signal-generator), checked out next to Worthington by default.
+const GEN = process.env.MLS_GENERATOR_DIR ?? join(process.cwd(), '..', 'Worthington-MLS-signal-generator');
 const SECRET = 'e2e-mls-assign-secret-0123456789abcdef';
 const GEN_PORT = 8911;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

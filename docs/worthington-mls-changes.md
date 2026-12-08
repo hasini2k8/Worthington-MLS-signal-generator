@@ -11,7 +11,7 @@ The generator side is done: see [`spec-compliance.md`](./spec-compliance.md). Se
 
 | Worthington setting | Value |
 |---|---|
-| `SIGNAL_GENERATOR_BASE_URL` | The generator's public origin, e.g. `https://worthington-mls-generator.fly.dev` (no path) |
+| `SIGNAL_GENERATOR_BASE_URL` | The generator's public origin, wherever it is hosted ([`hosting.md`](./hosting.md)), no path |
 | `SIGNAL_GENERATOR_ASSIGN_SECRET` | Same random value the generator has (32+ characters). Bearer on every call Worthington makes to the generator |
 | `API_BASE_URL` | Worthington's public HTTPS origin. The generator posts to `{API_BASE_URL}/signals` |
 
@@ -172,7 +172,7 @@ Geocoder vendor; which data source and its terms; whether Worthington creates pr
 
 ## Checked against Worthington's code
 
-Read (not changed) from `Worthington-AI/worthington-official` at `89021471` (main, 26 Nov 2026). Worthington has no MLS or listing-signal support yet, so every change above is still needed. Three points were not in the sections above; they are marked **new**.
+Read (not changed) from `Worthington-AI/worthington-official` at `89021471` (main, 26 Nov 2026). Worthington had no MLS or listing-signal support at that commit, so every change above was needed; all ten are built in [`worthington-patch/`](../worthington-patch/README.md). Three points were not in the sections above; they are marked **new**.
 
 | # | File in Worthington | Today | Change for MLS |
 |---|---|---|---|

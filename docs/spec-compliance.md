@@ -130,7 +130,7 @@ Each line names where the requirement lives and the test that covers it (`test/s
 | Pre-flight `npm run doctor` (settings, storage, Apify credential, Worthington reachable, port) | ✅ | `scripts/doctor.js`, run against the real Apify key |
 | Graceful SIGTERM: stop taking work, stop at a listing boundary, retry unsent soon with the same sourceIds | ✅ | `index.js`, `engine.draining` · *shutdown drain…* |
 | End-to-end over HTTP against a stand-in `/signals` (21 checks) | ✅ | `npm run e2e` |
-| Container: non-root user, `/data` volume (0700, owned by `node` via the entrypoint), health check, `STOPSIGNAL SIGTERM` | ✅ built and running on Fly.io (`worthington-mls-generator.fly.dev`, Toronto, one machine, 1 GB encrypted volume) | `Dockerfile`, `scripts/docker-entrypoint.sh`, `fly.toml` |
+| Container: non-root user, `/data` volume (0700, owned by `node` via the entrypoint), health check, `STOPSIGNAL SIGTERM` | ✅ built; ran on Fly.io until its free trial ended, so that copy is offline. Runs on any host that meets [`hosting.md`](./hosting.md) | `Dockerfile`, `scripts/docker-entrypoint.sh`, `fly.toml` |
 
 ## Beyond the spec (optional, off by default)
 
@@ -146,9 +146,8 @@ Each line names where the requirement lives and the test that covers it (`test/s
 ## Not on the generator side ⏳
 
 These are from *Worthington changes required* or *Remaining open items*:
-- Worthington must accept `listing` / `mls` on `POST /signals`, add the listing gate, take MLS hires on the admin endpoint, add pause/resume/expiry, and let the gateway send `listingId`.
+- **Worthington changes:** specified in [`worthington-mls-changes.md`](./worthington-mls-changes.md) and built as a patch in [`worthington-patch/`](../worthington-patch/README.md): `listing` / `mls` on `POST /signals`, the listing gate, MLS hires on the admin endpoint, pause/resume/expiry, and the gateway sending `listingId` (all ten items). It passes Worthington's own tests and an end-to-end run against this generator; Worthington's team still has to apply and deploy it.
 - **Geocoder vendor:** `GEOCODER=nominatim` is a stand-in.
 - **Source terms:** realtor.ca via Apify was used for testing; poll limits and whether agent details and source URLs can be stored are still open.
-- **Worthington changes:** written up for the Worthington API owner in [`worthington-mls-changes.md`](./worthington-mls-changes.md).
-- **Real end-to-end test:** waits on those changes; the generator is hosted and ready.
+- **Staging test:** waits on Worthington deploying the patch and on a host for the generator ([`hosting.md`](./hosting.md)).
 - **Open items Dan should decide:** whether Worthington creates properties from neighbourhood signals, whether `priority: "low"` is honoured, a cap for dense circles, and changing `expiresAt` after hire.

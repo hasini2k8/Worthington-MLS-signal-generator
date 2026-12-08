@@ -48,7 +48,7 @@ written the same way). The migration is idempotent and has its `_journal.json` e
   copy it to `src/__tests__/` in Worthington and point it at this repo:
 
   ```sh
-  MLS_GENERATOR_DIR=/path/to/Worthington-MLS-generator pnpm exec vitest run src/__tests__/mls-generator-e2e.test.ts
+  MLS_GENERATOR_DIR=/path/to/Worthington-MLS-signal-generator pnpm exec vitest run src/__tests__/mls-generator-e2e.test.ts
   ```
 
 Not yet tested on Worthington's staging server, which needs Worthington's team to deploy it.
