@@ -1,0 +1,16 @@
+# Railway config for the MLS signal generator (src/signal/index.js, built from the Dockerfile).
+# Create a service from this repo, then in the service settings:
+#   - add a volume mounted at /data (watches and snapshots live there)
+#   - keep replicas at 1 (the scheduler must not run twice)
+#   - set SIGNAL_GENERATOR_ASSIGN_SECRET, REALTOR_CA_APIFY_TOKEN and API_BASE_URL (see docs/hosting.md)
+# Railway sets PORT itself; the generator listens on it.
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile"
+
+[deploy]
+numReplicas = 1
+healthcheckPath = "/health"
+healthcheckTimeout = 60
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 10

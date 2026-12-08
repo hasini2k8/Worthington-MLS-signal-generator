@@ -17,7 +17,7 @@ Secrets on every host: `SIGNAL_GENERATOR_ASSIGN_SECRET` and `REALTOR_CA_APIFY_TO
 
 Worthington already runs its API and workers on its own hosting, and it is the only caller of the generator. Running the container next to the API is the simplest setup: no second account, no public origin to keep in sync, and the assign secret never leaves Worthington's secret store.
 
-What to hand over: this repo (or the built image), the four needs above, and the settings in section 0 of [`worthington-mls-changes.md`](./worthington-mls-changes.md). On Railway, for example, that is one service from the `Dockerfile` with a volume mounted at `/data`, replicas set to 1, and the two secrets.
+What to hand over: this repo (or the built image), the four needs above, and the settings in section 0 of [`worthington-mls-changes.md`](./worthington-mls-changes.md). On Railway, [`railway.toml`](../railway.toml) builds the `Dockerfile`, keeps one replica and checks `/health`. Add a volume mounted at `/data` and the two secrets in the service settings, set `API_BASE_URL` to Worthington's API origin, then give the service's public address and the assign secret to the API as `SIGNAL_GENERATOR_MLS_BASE_URL` and `SIGNAL_GENERATOR_MLS_ASSIGN_SECRET`.
 
 ### 2. Your own computer with a Cloudflare tunnel (free, for demos and testing)
 
