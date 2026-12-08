@@ -33,6 +33,8 @@ cloudflared tunnel --url http://localhost:8791
 
 For a fixed address, a named tunnel (a free Cloudflare account and a domain) keeps the same hostname across restarts.
 
+For a fixed address with no domain, use a free ngrok account instead: its one free dev domain never changes. Save the authtoken with `scripts/set-ngrok-token.ps1` (hidden input), then `scripts/start-local-host.ps1 -Domain <your-domain>.ngrok-free.dev` starts the generator and the tunnel in the background (logs in `data/logs/`). A Windows scheduled task that runs it at login brings both back after a restart. Server calls from Worthington go straight through; a browser sees ngrok's warning page first.
+
 ### Free hosts that do not fit as they are
 
 - **Render free web services** sleep after about 15 minutes idle and have no persistent disk, so watches and snapshots would be lost and the cadence would stop.
