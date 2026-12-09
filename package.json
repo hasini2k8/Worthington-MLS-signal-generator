@@ -1,7 +1,7 @@
 {
-  "name": "mls-generator",
-  "version": "0.1.0",
-  "description": "Pulls Canadian (Realtor.ca) and US listing + sold data from Apify scrapers, normalizes it into one MLS-style schema in Postgres, and generates listing sheets, comps and exports.",
+  "name": "worthington-mls-signal-generator",
+  "version": "1.0.0",
+  "description": "MLS signal generator for Worthington: watches realtor.ca listings for hired addresses and neighbourhoods and posts one signal per change to Worthington's /signals. Also includes the older listing database and site tools.",
   "type": "module",
   "bin": {
     "mls": "./src/cli.js"
