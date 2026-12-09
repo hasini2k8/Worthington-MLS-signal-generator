@@ -860,9 +860,15 @@ test('config: geocodio needs a key; the inventory cap must be 0 or a positive in
   assert.equal(loadConfig({ ...ok, MLS_MAX_INVENTORY: '1000' }).config.maxInventory, 1000);
 });
 
+const hung = (init) => new Promise((_, reject) => {
+  const keep = setInterval(() => {}, 1000);
+  init.signal.addEventListener('abort', () => { clearInterval(keep); reject(init.signal.reason); });
+});
+
 test('submit: a hung /signals times out and is retried; 503 Retry-After is honoured; 400 is not retried', async () => {
-  // fetch that never answers until aborted
-  const hang = (calls) => (url, init) => { calls.push(Date.now()); return new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason))); };
+  // fetch that never answers until aborted. The interval stands in for the open socket a real hung
+  // request holds: AbortSignal.timeout does not keep the process alive by itself (Node 22).
+  const hang = (calls) => (url, init) => { calls.push(Date.now()); return hung(init); };
   const calls = [];
   const slow = createSubmitter({ apiBaseUrl: 'http://w', fetchImpl: hang(calls), retryDelaysMs: [10], minIntervalMs: 0, timeoutMs: 50 });
   const r = await slow('cred', { sourceId: 's' });
@@ -890,7 +896,7 @@ test('submit: a hung /signals times out and is retried; 503 Retry-After is honou
 
 test('geocoders give up on a hung lookup instead of blocking the hire', async () => {
   const { nominatimGeocoder, geocodioGeocoder } = await import('../src/signal/geo.js');
-  const hang = (url, init) => new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason)));
+  const hang = (url, init) => hung(init);
   const a = { houseNumber: '1', streetName: 'Main St', city: 'Hamilton' };
   const t0 = Date.now();
   assert.equal(await nominatimGeocoder({ userAgent: 'test', fetchImpl: hang, timeoutMs: 50 }).canonicalize(a), null);
