@@ -42,12 +42,11 @@ function titleCase(s) {
 const addressText = (s) => (s && s === s.toUpperCase() ? s.toLowerCase().replace(/\b([a-z])/g, (c) => c.toUpperCase()).replace(/\b(Nw|Ne|Sw|Se|N|S|E|W)\b$/i, (m) => m.toUpperCase()) : s);
 const hasGeo = (l) => l.latitude != null && l.longitude != null;
 
-const FONTS = '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>'
-  + '<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600&display=swap" rel="stylesheet">';
+const FONTS = '';
 const LEAFLET_CSS = '<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">';
 const LEAFLET_JS = '<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>';
 
-// Shared map helper: CARTO Positron / Dark Matter tiles to match the page, status-coloured dots.
+// Shared map helper: OpenStreetMap tiles with status-coloured dots.
 const MAP_JS = `
 function mlsMap(el, points, opts){
   if(!window.L||!points.length) return null;
@@ -69,10 +68,8 @@ function mlsMap(el, points, opts){
 }`;
 
 const CSS = `
-:root{--paper:#f6f4ef;--ink:#1b1a17;--muted:#6d685e;--faint:#9a9488;--rule:#d8d2c6;--rule-strong:#1b1a17;--accent:#1f4a3b;--sold:#8a3424;--pending:#9a6a12;--field:#fffdf8;
---serif:"Source Serif 4",Georgia,serif;--sans:"IBM Plex Sans",system-ui,sans-serif}
-@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--paper:#141412;--ink:#ece8df;--muted:#a39d91;--faint:#77726a;--rule:#34322d;--rule-strong:#ece8df;--accent:#8cc2a8;--sold:#e39a85;--pending:#e0b860;--field:#1c1b18}}
-:root[data-theme=dark]{--paper:#141412;--ink:#ece8df;--muted:#a39d91;--faint:#77726a;--rule:#34322d;--rule-strong:#ece8df;--accent:#8cc2a8;--sold:#e39a85;--pending:#e0b860;--field:#1c1b18}
+:root{--paper:#fff;--ink:#1f2328;--muted:#59636e;--faint:#818b98;--rule:#d8dee4;--rule-strong:#c4ccd4;--accent:#1a7f37;--sold:#b42318;--pending:#9a6700;--field:#fff;
+--serif:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--sans:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 *{box-sizing:border-box}
 html{scroll-behavior:smooth}
 body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.55 var(--sans);font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
@@ -81,9 +78,9 @@ button{font:inherit;color:inherit;cursor:pointer}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .page{max-width:1120px;margin:0 auto;padding:0 32px 64px}
 .mast{display:flex;justify-content:space-between;align-items:baseline;gap:16px;padding:22px 0 14px;border-bottom:1px solid var(--rule-strong);font-size:13px}
-.mast .mark{font-family:var(--serif);font-size:17px;font-weight:600;letter-spacing:.01em;text-decoration:none}
+.mast .mark{font-family:var(--serif);font-size:17px;font-weight:600;text-decoration:none}
 .mast .meta{color:var(--muted)}
-.eyebrow{font-size:11.5px;font-weight:500;letter-spacing:.09em;text-transform:uppercase;color:var(--muted)}
+.eyebrow{font-size:13px;font-weight:500;color:var(--muted)}
 .status{color:var(--accent)}.status.Sold{color:var(--sold)}.status.Pending{color:var(--pending)}
 .dot{margin:0 .55em;color:var(--faint)}
 small{font-size:.55em;font-weight:400;color:var(--muted);margin-left:2px}
@@ -92,8 +89,6 @@ sup{font-size:.6em;color:var(--muted);margin-left:1px}
 .btn:hover{background:var(--ink);color:var(--paper)}
 .map{height:340px;border:1px solid var(--rule);background:var(--rule);z-index:0}
 .leaflet-container{font:13px/1.4 var(--sans);background:var(--rule)}
-.tiles{filter:grayscale(1) sepia(.12) contrast(.9) brightness(1.04)}
-.tiles.dark{filter:grayscale(1) invert(1) contrast(.85) brightness(.9)}
 .leaflet-popup-content-wrapper,.leaflet-popup-tip{background:var(--paper);color:var(--ink);border-radius:2px;box-shadow:0 2px 12px rgb(0 0 0/.18)}
 .leaflet-popup-content{margin:10px 12px}.leaflet-popup-content a{text-decoration:none}
 .pop b{display:block;font:600 15px/1.25 var(--serif)}.pop span{color:var(--muted);font-size:12.5px}
@@ -102,7 +97,7 @@ sup{font-size:.6em;color:var(--muted);margin-left:1px}
 
 /* listing sheet */
 .head{display:grid;grid-template-columns:1fr auto;gap:8px 40px;align-items:end;padding:36px 0 28px;border-bottom:1px solid var(--rule)}
-.head h1{font:600 clamp(28px,4.2vw,42px)/1.08 var(--serif);letter-spacing:-.012em;margin:10px 0 8px}
+.head h1{font:600 clamp(24px,3vw,30px)/1.2 var(--sans);margin:10px 0 8px}
 .head .loc{color:var(--muted);font-size:16px}
 .head .price{font:600 clamp(28px,3.8vw,38px)/1 var(--serif);text-align:right;white-space:nowrap}
 .head .sum{grid-column:1/-1;margin-top:14px;font-size:15px}
@@ -130,8 +125,8 @@ dialog.lb::backdrop{background:#0d0d0c}
 .lb .count{position:absolute;bottom:22px;left:0;right:0;text-align:center;font-size:13px;color:#a39d91}
 .cols{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:56px;margin-top:36px}
 section{margin-top:40px}section:first-child{margin-top:0}
-h2{font:600 12px/1 var(--sans);letter-spacing:.09em;text-transform:uppercase;margin:0 0 14px;padding-bottom:10px;border-bottom:1px solid var(--rule-strong)}
-.remarks{font:400 18px/1.6 var(--serif);margin:0;white-space:pre-line;max-width:62ch}
+h2{font:600 12px/1 var(--sans);margin:0 0 14px;padding-bottom:10px;border-bottom:1px solid var(--rule-strong)}
+.remarks{font:400 16px/1.6 var(--sans);margin:0;white-space:pre-line;max-width:62ch}
 .legend{display:flex;gap:16px;flex-wrap:wrap;margin-top:10px;font-size:12.5px;color:var(--muted)}
 .legend i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;vertical-align:0}
 dl{margin:0;display:grid;grid-template-columns:auto 1fr}
@@ -145,7 +140,7 @@ dt{color:var(--muted);padding-right:24px}dd{text-align:right}
 .figures .key b{color:var(--accent)}
 .vs{font-size:13px;color:var(--muted);margin:10px 0 0}
 table{width:100%;border-collapse:collapse;font-size:14px}
-th{font-weight:500;font-size:11.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);text-align:left;padding:10px 10px 8px 0;border-bottom:1px solid var(--rule)}
+th{font-weight:600;font-size:13px;color:var(--muted);text-align:left;padding:10px 10px 8px 0;border-bottom:1px solid var(--rule)}
 td{padding:10px 10px 10px 0;border-bottom:1px solid var(--rule);vertical-align:top}
 .r{text-align:right}th:last-child,td:last-child{padding-right:0}
 .scroll{overflow-x:auto}
@@ -155,7 +150,7 @@ td{padding:10px 10px 10px 0;border-bottom:1px solid var(--rule);vertical-align:t
 
 /* index */
 .intro{padding:40px 0 26px}
-.intro h1{font:600 clamp(32px,5vw,52px)/1.02 var(--serif);letter-spacing:-.018em;margin:8px 0 0}
+.intro h1{font:600 clamp(24px,3vw,30px)/1.2 var(--sans);margin:8px 0 0}
 .stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));border-top:1px solid var(--rule-strong);border-bottom:1px solid var(--rule)}
 .stats div{padding:14px 18px 16px;border-left:1px solid var(--rule)}
 .stats div:first-child{border-left:0;padding-left:0}
@@ -180,14 +175,14 @@ td{padding:10px 10px 10px 0;border-bottom:1px solid var(--rule);vertical-align:t
 #count{margin-left:auto;font-size:13.5px;color:var(--muted);white-space:nowrap}
 .reg{border-top:1px solid var(--rule-strong)}
 .row{display:grid;grid-template-columns:96px minmax(0,2.3fr) minmax(0,1.25fr) .45fr .45fr .65fr .7fr 1fr;gap:0 18px;align-items:center;padding:12px 0;border-bottom:1px solid var(--rule);text-decoration:none}
-.row.hd{padding:10px 0;font-size:11.5px;font-weight:500;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.row.hd{padding:10px 0;font-size:13px;font-weight:600;color:var(--muted)}
 .nothumb .row{grid-template-columns:minmax(0,2.3fr) minmax(0,1.25fr) .45fr .45fr .65fr .7fr 1fr}
 .row[hidden]{display:none}
 a.row:hover{background:color-mix(in srgb,var(--accent) 5%,transparent)}
 a.row:hover .addr{text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--rule)}
 .row img,.row .ph{width:100%;aspect-ratio:4/3;object-fit:cover;display:block;background:var(--rule)}
 .row .addr{font:600 17px/1.3 var(--serif)}.row .city{display:block;font:400 13px/1.4 var(--sans);color:var(--muted);margin-top:2px}
-.row .st .when{display:block;font-size:12.5px;color:var(--muted);letter-spacing:0;text-transform:none;font-weight:400;margin-top:3px}
+.row .st .when{display:block;font-size:12.5px;color:var(--muted);font-weight:400;margin-top:3px}
 .row .p{font-weight:600;text-align:right;white-space:nowrap}.row .num{text-align:right}
 .hd button{all:unset;cursor:pointer}.hd button:hover{color:var(--ink)}.hd button[aria-sort]::after{content:" ↓"}.hd button[aria-sort=ascending]::after{content:" ↑"}
 .empty{padding:48px 0;color:var(--muted);text-align:center;display:none}
@@ -236,7 +231,7 @@ function page(title, body, desc = '', head = '') {
 ${FONTS}${head}<style>${CSS}</style></head><body><div class="page">${body}</div></body></html>`;
 }
 
-const masthead = (right) => `<header class="mast"><a class="mark" href="index.html">Listing Register</a><span class="meta">${right}</span></header>`;
+const masthead = (right) => `<header class="mast"><a class="mark" href="index.html">MLS listings</a><span class="meta">${right}</span></header>`;
 
 function rows(pairs) {
   const items = pairs.filter(([, v]) => v != null && v !== '' && v !== '—' && v !== false);
@@ -410,7 +405,7 @@ export function indexPage(listings, { title: forcedTitle, back } = {}) {
 
   const body = `${masthead(back ? `<a class="noprint" href="${esc(back.href)}">← ${esc(back.label)}</a>` : `Updated ${date(new Date())}`)}
   <div class="intro">
-    <div class="eyebrow">Market register${back ? ` · updated ${date(new Date())}` : ''}</div>
+    <div class="eyebrow">${back ? `Updated ${date(new Date())}` : ''}</div>
     <h1>${esc(title)}</h1>
   </div>
   ${stats.html}
@@ -527,7 +522,7 @@ export function directoryPage(groups, { countries = ['US', 'CA'], top = '' } = {
     const ls = gs.flatMap((g) => g.listings);
     if (!ls.length) {
       return `<section class="cpanel" id="p-${cc}" role="tabpanel" aria-labelledby="t-${cc}"${i ? ' hidden' : ''}>
-      <div class="intro"><div class="eyebrow">Market register</div><h1>${esc(meta.name)}</h1></div>
+      <div class="intro"><h1>${esc(meta.name)}</h1></div>
       <p class="empty" style="display:block">No ${esc(meta.name)} listings yet.</p></section>`;
     }
     const stats = marketStats(ls);
@@ -542,7 +537,7 @@ export function directoryPage(groups, { countries = ['US', 'CA'], top = '' } = {
         <span class="num wide">${compact(median(active.map((l) => l.listPrice)))}</span><span class="num wide">${compact(median(sold.map(headlinePrice)))}</span></a>`;
     }).join('');
     return `<section class="cpanel" id="p-${cc}" role="tabpanel" aria-labelledby="t-${cc}"${i ? ' hidden' : ''}>
-    <div class="intro"><div class="eyebrow">Market register · ${n(gs.length)} ${meta.unit} · ${n(ls.length)} properties</div><h1>${esc(meta.name)}</h1></div>
+    <div class="intro"><div class="eyebrow">${n(gs.length)} ${meta.unit} · ${n(ls.length)} properties</div><h1>${esc(meta.name)}</h1></div>
     ${stats.html}
     <div class="dirtools noprint"><input type="search" class="dq" placeholder="Search ${meta.label.toLowerCase()} or city" aria-label="Search ${meta.unit} and cities"><span class="dc" aria-live="polite"></span></div>
     <div class="dir">

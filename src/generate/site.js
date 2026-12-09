@@ -153,7 +153,7 @@ function statePage(group, stats) {
   const home = group.country === 'CA' ? { href: 'index.html?country=ca', label: 'All provinces', area: 'province' } : { href: 'index.html', label: 'All states', area: 'state' };
   const body = `${masthead(`<a class="noprint" href="${home.href}">← ${home.label}</a>`)}
   <style>${EXPLORE_CSS}</style>
-  <div class="intro" style="padding:22px 0 10px"><div class="eyebrow">Market register · updated ${fmtDate(new Date())}</div><h1>${esc(group.name)}</h1></div>
+  <div class="intro" style="padding:22px 0 10px"><div class="eyebrow">Updated ${fmtDate(new Date())}</div><h1>${esc(group.name)}</h1></div>
   <div class="xbar tools noprint" id="xbar">
     <div class="tabrow"><div class="tabs" role="group" aria-label="Status" id="tabs"></div>
       <div class="view vswitch" role="group" aria-label="View"><button type="button" data-view="map" aria-pressed="true">Map</button><button type="button" data-view="list" aria-pressed="false">List</button></div></div>
