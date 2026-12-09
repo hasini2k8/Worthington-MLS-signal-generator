@@ -10,6 +10,7 @@ const DEFAULTS = {
   REALTOR_CA_MAX_SPLITS: '2',
   MLS_CACHE_TTL_MS: String(12 * 3600e3),
   SHUTDOWN_TIMEOUT_MS: '60000',
+  SIGNALS_TIMEOUT_MS: '30000',
   GEOCODER: 'none',
   MLS_MAX_INVENTORY: '0',
 };
@@ -38,6 +39,7 @@ export function loadConfig(env = process.env) {
     mergeCrossListings: v('MLS_MERGE_CROSS_LISTINGS') === 'true',
     cacheTtlMs: int('MLS_CACHE_TTL_MS'),
     shutdownTimeoutMs: int('SHUTDOWN_TIMEOUT_MS'),
+    signalsTimeoutMs: int('SIGNALS_TIMEOUT_MS'),
   };
 
   if (!Number.isInteger(config.port) || config.port < 1 || config.port > 65535) errors.push(`PORT must be 1-65535 (got "${v('PORT')}")`);
@@ -65,6 +67,7 @@ export function loadConfig(env = process.env) {
   if (config.geocoder === 'none') warnings.push('no geocoder: address watches need address.lat/lng on the hire, and "St"/"Street" hires are not deduped');
   if (!Number.isFinite(config.cacheTtlMs) || config.cacheTtlMs < 0) errors.push('MLS_CACHE_TTL_MS must be >= 0');
   if (!Number.isFinite(config.shutdownTimeoutMs) || config.shutdownTimeoutMs < 0) errors.push('SHUTDOWN_TIMEOUT_MS must be >= 0');
+  if (!Number.isInteger(config.signalsTimeoutMs) || config.signalsTimeoutMs < 1000) errors.push('SIGNALS_TIMEOUT_MS must be an integer >= 1000');
   if (config.mergeCrossListings) warnings.push('MLS_MERGE_CROSS_LISTINGS=true: one signal per home, not per board listing (beyond the spec)');
 
   return { config, errors, warnings };

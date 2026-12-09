@@ -33,6 +33,8 @@ Set these as environment variables (on Railway: service variables; locally: a `.
 | `REALTOR_CA_MAX_LISTINGS`, `REALTOR_CA_MAX_SPLITS` | no | How big one realtor.ca read can be (500) and how many times a full area is split into smaller tiles (2). |
 | `MLS_MAX_INVENTORY` | no | Cap on a neighbourhood's opening inventory. `0` (default) means no cap. |
 | `MLS_MERGE_CROSS_LISTINGS` | no | `true` sends one signal per home instead of one per board listing. Off by default, as the contract asks. |
+| `MLS_CACHE_TTL_MS` | no | How long one realtor.ca read is reused by other watches on the same area (12 hours). `0` turns the cache off. |
+| `SIGNALS_TIMEOUT_MS` | no | How long one `POST /signals` may take before it is treated as a network failure and retried (30000). |
 | `MLS_FIXTURE_FILE` | testing only | Use made-up listings from a file instead of realtor.ca. |
 
 `npm run doctor` checks the settings, the storage folders, the Apify token, that Worthington answers, and the port, and prints every problem it finds.
@@ -163,7 +165,7 @@ Leases are ignored.
 ## Tests
 
 ```bash
-npm test             # 42 unit tests covering the contract
+npm test             # 45 unit tests covering the contract
 npm run e2e          # the full lifecycle over HTTP against a stand-in /signals (22 checks)
 npm run acceptance   # against scripts/worthington-sim.js, a local copy of Worthington's side (34 checks)
 ```

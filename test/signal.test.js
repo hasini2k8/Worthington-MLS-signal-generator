@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from '../src/signal/store.js';
 import { Engine } from '../src/signal/engine.js';
-import { createSubmitter } from '../src/signal/submit.js';
+import { createSubmitter, retryAfterMs } from '../src/signal/submit.js';
 import { createHttpServer } from '../src/signal/server.js';
 import { createFixtureAdapter } from '../src/signal/adapters/fixture.js';
 import { toSnapshot, createRealtorCaAdapter, parseRealtorAddress, lotSqft } from '../src/signal/adapters/realtorCaApify.js';
@@ -858,4 +858,50 @@ test('config: geocodio needs a key; the inventory cap must be 0 or a positive in
   assert.equal(loadConfig(ok).config.maxInventory, 0, 'off by default');
   assert.ok(loadConfig({ ...ok, MLS_MAX_INVENTORY: '-1' }).errors.some((e) => /MLS_MAX_INVENTORY/.test(e)));
   assert.equal(loadConfig({ ...ok, MLS_MAX_INVENTORY: '1000' }).config.maxInventory, 1000);
+});
+
+test('submit: a hung /signals times out and is retried; 503 Retry-After is honoured; 400 is not retried', async () => {
+  // fetch that never answers until aborted
+  const hang = (calls) => (url, init) => { calls.push(Date.now()); return new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason))); };
+  const calls = [];
+  const slow = createSubmitter({ apiBaseUrl: 'http://w', fetchImpl: hang(calls), retryDelaysMs: [10], minIntervalMs: 0, timeoutMs: 50 });
+  const r = await slow('cred', { sourceId: 's' });
+  assert.equal(r.status, 0, 'timeout counts as a network failure');
+  assert.match(r.error, /no answer within 50 ms/);
+  assert.equal(calls.length, 2, 'retried once with the same body');
+
+  const reply = (status, headers = {}) => ({ status, headers: new Headers(headers), json: async () => ({}) });
+  const times = [];
+  let n = 0;
+  const busy = createSubmitter({ apiBaseUrl: 'http://w', minIntervalMs: 0, retryDelaysMs: [10], fetchImpl: async () => { times.push(Date.now()); return n++ ? reply(201) : reply(503, { 'Retry-After': '1' }); } });
+  assert.equal((await busy('cred', {})).status, 201);
+  assert.ok(times[1] - times[0] >= 950, `waited for Retry-After (${times[1] - times[0]} ms)`);
+
+  let bad = 0;
+  const reject = createSubmitter({ apiBaseUrl: 'http://w', minIntervalMs: 0, retryDelaysMs: [10, 10], fetchImpl: async () => { bad++; return reply(400); } });
+  assert.equal((await reject('cred', {})).status, 400);
+  assert.equal(bad, 1, '400 is never retried');
+
+  assert.equal(retryAfterMs('120'), 120_000);
+  assert.equal(retryAfterMs(new Date(Date.now() + 5000).toUTCString(), Date.now()) > 3000, true);
+  assert.equal(retryAfterMs('soon'), null);
+  assert.equal(retryAfterMs(null), null);
+});
+
+test('geocoders give up on a hung lookup instead of blocking the hire', async () => {
+  const { nominatimGeocoder, geocodioGeocoder } = await import('../src/signal/geo.js');
+  const hang = (url, init) => new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason)));
+  const a = { houseNumber: '1', streetName: 'Main St', city: 'Hamilton' };
+  const t0 = Date.now();
+  assert.equal(await nominatimGeocoder({ userAgent: 'test', fetchImpl: hang, timeoutMs: 50 }).canonicalize(a), null);
+  assert.equal(await geocodioGeocoder({ apiKey: 'k', fetchImpl: hang, timeoutMs: 50 }).canonicalize(a), null);
+  assert.ok(Date.now() - t0 < 3000);
+});
+
+test('config: SIGNALS_TIMEOUT_MS defaults to 30 s and must be at least 1 s', async () => {
+  const { loadConfig } = await import('../src/signal/config.js');
+  const base = { SIGNAL_GENERATOR_ASSIGN_SECRET: 'x'.repeat(32), API_BASE_URL: 'https://api.example.com', MLS_FIXTURE_FILE: 'samples/mls-fixture.json' };
+  assert.equal(loadConfig(base).config.signalsTimeoutMs, 30_000);
+  assert.ok(loadConfig({ ...base, SIGNALS_TIMEOUT_MS: '500' }).errors.some((e) => /SIGNALS_TIMEOUT_MS/.test(e)));
+  assert.deepEqual(loadConfig({ ...base, SIGNALS_TIMEOUT_MS: '5000' }).errors, []);
 });

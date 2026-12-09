@@ -21,7 +21,7 @@ npm install
 No keys or settings needed. They use made-up listings.
 
 ```powershell
-npm test             # unit tests (42)
+npm test             # unit tests (45)
 npm run e2e          # full lifecycle over HTTP against a stand-in Worthington (22 checks)
 npm run acceptance   # against a local copy of Worthington's side (34 checks)
 ```

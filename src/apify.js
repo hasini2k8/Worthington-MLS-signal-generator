@@ -9,8 +9,12 @@ function token(override) {
   return t;
 }
 
+// Each REST call gets 2 minutes (run polling asks Apify to hold the request up to 60 s).
+const CALL_TIMEOUT_MS = 120_000;
+
 async function call(path, init = {}, tok) {
   const res = await fetch(`${BASE}${path}`, {
+    signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
     ...init,
     headers: { Authorization: `Bearer ${token(tok)}`, 'Content-Type': 'application/json', ...(init.headers ?? {}) },
   });
@@ -74,7 +78,7 @@ export async function recentRunsWithInput(actorId, { sinceMs = 48 * 3600e3, limi
   const out = [];
   for (const r of runs) {
     try {
-      const res = await fetch(`${BASE}/key-value-stores/${r.defaultKeyValueStoreId}/records/INPUT`, { headers: { Authorization: `Bearer ${token(tok)}` } });
+      const res = await fetch(`${BASE}/key-value-stores/${r.defaultKeyValueStoreId}/records/INPUT`, { headers: { Authorization: `Bearer ${token(tok)}` }, signal: AbortSignal.timeout(CALL_TIMEOUT_MS) });
       if (res.ok) out.push({ id: r.id, status: r.status, datasetId: r.defaultDatasetId, input: await res.json() });
     } catch { /* skip a run whose input cannot be read */ }
   }

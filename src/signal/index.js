@@ -36,7 +36,7 @@ const geocoder = config.geocoder === 'nominatim' ? nominatimGeocoder({ userAgent
     : nullGeocoder;
 const store = new Store({ watchFile: config.watchFile, snapshotDir: config.snapshotDir, cacheTtlMs: config.cacheTtlMs });
 const engine = new Engine({
-  store, adapters, defaultAdapterId: config.defaultAdapter, geocoder, submit: createSubmitter({ apiBaseUrl: config.apiBaseUrl }), log,
+  store, adapters, defaultAdapterId: config.defaultAdapter, geocoder, submit: createSubmitter({ apiBaseUrl: config.apiBaseUrl, timeoutMs: config.signalsTimeoutMs }), log,
   // Spec default: one signal per board listing. "true" sends one per home instead (see crosslist.js).
   mergeCrossListings: config.mergeCrossListings,
   maxInventory: config.maxInventory,

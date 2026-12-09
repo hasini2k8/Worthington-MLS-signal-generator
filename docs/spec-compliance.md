@@ -105,7 +105,8 @@ Each line names where the requirement lives and the test that covers it (`test/s
 | Envelope `worthington.mls_signal.v1` with every field: tier, priority, contract echo, listing, previous, diff, relatedListings, provenance | `envelope.buildEnvelope` |
 | `previous` is null on baseline, inventory and listing_new. On listing_removed both `listing` and `previous` are the last good snapshot | `engine.send`, `engine.process` · *relist falls back…*, *removals…* |
 | content.body under 256 KB (raw, then photo URLs dropped if needed) | `envelope.fit` · *neighbourhood…* |
-| Retries on network errors, 500 and 503. No retry on 400 or 422. On 401, stop and record the credential as rejected. 201 and 200 count as done | `submit.js`, `engine.post` · *401 from /signals…* |
+| Retries on network errors, 500 and 503. No retry on 400 or 422. On 401, stop and record the credential as rejected. 201 and 200 count as done | `submit.js`, `engine.post` · *401 from /signals…*, *submit: a hung /signals…* |
+| Every outgoing call has a time limit: `POST /signals` (`SIGNALS_TIMEOUT_MS`, 30 s, then retried as a network failure), geocoder lookups (10 s), Apify API calls (2 min). A 503 with `Retry-After` waits at least that long (up to 60 s) | `submit.js`, `geo.js`, `apify.js` · *submit: a hung /signals…*, *geocoders give up…* |
 | Partial batches: only accepted listings advance, and the first run is done only when every item is accepted or skipped | · *partial submit…* |
 | Inventory sent one at a time, paced | `submit.js minIntervalMs` |
 

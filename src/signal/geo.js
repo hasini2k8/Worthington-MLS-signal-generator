@@ -17,7 +17,7 @@ export const nullGeocoder = { id: 'none', async canonicalize() { return null; } 
  * OpenStreetMap Nominatim (structured search). Usage policy: identify the app in User-Agent,
  * max 1 request/second, no bulk geocoding. Self-host or swap vendors for real volume.
  */
-export function nominatimGeocoder({ baseUrl = 'https://nominatim.openstreetmap.org', userAgent, fetchImpl = fetch } = {}) {
+export function nominatimGeocoder({ baseUrl = 'https://nominatim.openstreetmap.org', userAgent, fetchImpl = fetch, timeoutMs = 10_000 } = {}) {
   if (!userAgent) throw new Error('GEOCODER_USER_AGENT is required for the nominatim geocoder');
   let last = 0;
   return {
@@ -34,7 +34,7 @@ export function nominatimGeocoder({ baseUrl = 'https://nominatim.openstreetmap.o
       if (a.postalCode) q.set('postalcode', a.postalCode);
       let hit;
       try {
-        const res = await fetchImpl(`${baseUrl}/search?${q}`, { headers: { 'User-Agent': userAgent, Accept: 'application/json' } });
+        const res = await fetchImpl(`${baseUrl}/search?${q}`, { headers: { 'User-Agent': userAgent, Accept: 'application/json' }, signal: AbortSignal.timeout(timeoutMs) });
         if (!res.ok) return null;
         [hit] = await res.json();
       } catch { return null; }
@@ -63,7 +63,7 @@ export function nominatimGeocoder({ baseUrl = 'https://nominatim.openstreetmap.o
  * with a house number and street counts, otherwise null and the hire keeps its own parts. The API
  * key goes in the query string as Geocodio documents; the URL is never logged.
  */
-export function geocodioGeocoder({ apiKey, baseUrl = 'https://api.geocod.io/v1.7', fetchImpl = fetch } = {}) {
+export function geocodioGeocoder({ apiKey, baseUrl = 'https://api.geocod.io/v1.7', fetchImpl = fetch, timeoutMs = 10_000 } = {}) {
   if (!apiKey) throw new Error('GEOCODIO_API_KEY is required for the geocodio geocoder');
   const PRECISE = new Set(['rooftop', 'point', 'range_interpolation', 'nearest_rooftop_match']);
   return {
@@ -74,7 +74,7 @@ export function geocodioGeocoder({ apiKey, baseUrl = 'https://api.geocod.io/v1.7
       if (a.postalCode) q.set('postal_code', a.postalCode);
       let hit;
       try {
-        const res = await fetchImpl(`${baseUrl.replace(/\/+$/, '')}/geocode?${q}`, { headers: { Accept: 'application/json' } });
+        const res = await fetchImpl(`${baseUrl.replace(/\/+$/, '')}/geocode?${q}`, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(timeoutMs) });
         if (!res.ok) return null;
         [hit] = (await res.json())?.results ?? [];
       } catch { return null; }
