@@ -15,6 +15,7 @@ It implements the *MLS scraper signal generator* contract (decisions dated 25 No
 
 | Doc | What's in it |
 |---|---|
+| [docs/RUNNING.md](docs/RUNNING.md) | Step by step: install, tests, playground, running it by hand, running it for real |
 | [docs/USAGE.md](docs/USAGE.md) | Settings, running it, hiring watches, the API, what Worthington receives, day-to-day running, troubleshooting |
 | [docs/hosting.md](docs/hosting.md) | What a host needs, and setting it up on Railway |
 | [docs/worthington-mls-changes.md](docs/worthington-mls-changes.md) | What Worthington's API must change to hire this generator |

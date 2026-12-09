@@ -1,6 +1,6 @@
 # Using the MLS signal generator
 
-How to run, configure and operate the generator, and how Worthington talks to it. For hosting it permanently, see [`hosting.md`](./hosting.md). For the changes Worthington needs on its side, see [`worthington-mls-changes.md`](./worthington-mls-changes.md) and the ready-made patch in [`worthington-patch/`](../worthington-patch/README.md).
+How to run, configure and operate the generator (for a first-time walkthrough, see [`RUNNING.md`](./RUNNING.md)), and how Worthington talks to it. For hosting it permanently, see [`hosting.md`](./hosting.md). For the changes Worthington needs on its side, see [`worthington-mls-changes.md`](./worthington-mls-changes.md) and the ready-made patch in [`worthington-patch/`](../worthington-patch/README.md).
 
 ## What it does
 
