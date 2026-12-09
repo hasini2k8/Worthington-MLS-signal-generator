@@ -129,7 +129,7 @@ Each line names where the requirement lives and the test that covers it (`test/s
 | Settings validated at startup: blank counts as unset, and missing secret, origin or feed credential refuses to start | ✅ | `config.js` · *config: blank values…* |
 | Pre-flight `npm run doctor` (settings, storage, Apify credential, Worthington reachable, port) | ✅ | `scripts/doctor.js`, run against the real Apify key |
 | Graceful SIGTERM: stop taking work, stop at a listing boundary, retry unsent soon with the same sourceIds | ✅ | `index.js`, `engine.draining` · *shutdown drain…* |
-| End-to-end over HTTP against a stand-in `/signals` (21 checks) | ✅ | `npm run e2e` |
+| End-to-end over HTTP against a stand-in `/signals` (22 checks) | ✅ | `npm run e2e` |
 | Container: non-root user, `/data` volume (0700, owned by `node` via the entrypoint), health check, `STOPSIGNAL SIGTERM` | ✅ built and deployed on Railway with a 1 GB volume at `/data` (tested Dec 2026); Worthington hosts it permanently ([`hosting.md`](./hosting.md)) | `Dockerfile`, `scripts/docker-entrypoint.sh`, `railway.toml` |
 
 ## Beyond the spec (optional, off by default)
@@ -149,5 +149,5 @@ These are from *Worthington changes required* or *Remaining open items*:
 - **Worthington changes:** specified in [`worthington-mls-changes.md`](./worthington-mls-changes.md) and built as a patch in [`worthington-patch/`](../worthington-patch/README.md): `listing` / `mls` on `POST /signals`, the listing gate, MLS hires on the admin endpoint, pause/resume/expiry, and the gateway sending `listingId` (all ten items). It passes Worthington's own tests and an end-to-end run against this generator; Worthington's team still has to apply and deploy it.
 - **Geocoder vendor:** `GEOCODER=nominatim` is a stand-in.
 - **Source terms:** realtor.ca via Apify was used for testing; poll limits and whether agent details and source URLs can be stored are still open.
-- **Staging test:** waits on Worthington deploying the patch and on a host for the generator ([`hosting.md`](./hosting.md)).
+- **Staging test:** waits on Worthington hosting the generator ([`hosting.md`](./hosting.md)) and deploying the patch.
 - **Open items Dan should decide:** whether Worthington creates properties from neighbourhood signals, whether `priority: "low"` is honoured, a cap for dense circles, and changing `expiresAt` after hire.

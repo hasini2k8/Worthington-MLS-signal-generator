@@ -59,7 +59,7 @@ docker build -t mls-generator .
 docker run --env-file .env -p 8791:8791 -v mls-data:/data mls-generator
 ```
 
-**Playground:** `npm run playground` opens http://localhost:4300, a page that runs the real generator against a stand-in Worthington. You can hire watches on a map, change sample listings (prices, statuses), press Run now and see every signal Worthington would receive. Switch it to live realtor.ca to read real listings with your Apify token.
+**Playground:** `npm run playground` opens http://localhost:4300, a page that runs the real generator against a stand-in Worthington. Hire watches on a map, press Run now and see every signal Worthington would receive. It reads live realtor.ca by default (each read uses Apify credit, about 8¢ per 100 listings). `npm run playground -- --sample` uses made-up listings you can edit, for free.
 
 ## Hiring a watch from Worthington
 
