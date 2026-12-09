@@ -1,5 +1,5 @@
 // Generates printable MLS-style listing sheets (one HTML file per listing) and an index page.
-// Visual direction: a broker's printed feature sheet — serif display type, hairline rules,
+// Visual direction: a broker's printed feature sheet: serif display type, hairline rules,
 // tabular figures, one accent colour. No cards, no pills.
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);

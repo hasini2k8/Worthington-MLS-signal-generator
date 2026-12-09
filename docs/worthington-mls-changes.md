@@ -1,7 +1,7 @@
 # Worthington changes for the MLS signal generator
 
-**For:** whoever owns the Worthington API (the code with `HttpSignalGeneratorGateway`, `POST /signals`, and `/admin/users/:id/signal-generators`).
-**Why:** the MLS generator in this repo is built and tested against Dan's contract (*MLS scraper signal generator*, decisions dated 25 Nov 2026). Worthington does not accept MLS yet, so every real submit would be refused. This page lists exactly what Worthington has to change, in build order, with the requests, responses and tests for each. Nothing here changes the mail (Unipile) path.
+For: whoever owns the Worthington API (the code with `HttpSignalGeneratorGateway`, `POST /signals`, and `/admin/users/:id/signal-generators`).
+Why: the MLS generator in this repo is built and tested against Dan's contract (*MLS scraper signal generator*, decisions dated 25 Nov 2026). Worthington does not accept MLS yet, so every real submit would be refused. This page lists exactly what Worthington has to change, in build order, with the requests, responses and tests for each. Nothing here changes the mail (Unipile) path.
 
 The generator side is done: see [`spec-compliance.md`](./spec-compliance.md). Section numbers below match the contract's *Worthington changes required* list.
 
@@ -15,7 +15,7 @@ The generator side is done: see [`spec-compliance.md`](./spec-compliance.md). Se
 | `SIGNAL_GENERATOR_ASSIGN_SECRET` | Same random value the generator has (32+ characters). Bearer on every call Worthington makes to the generator |
 | `API_BASE_URL` | Worthington's public HTTPS origin. The generator posts to `{API_BASE_URL}/signals` |
 
-If the mail generator already uses `SIGNAL_GENERATOR_BASE_URL`, Worthington needs a **per-generator** base URL and secret (for example `SIGNAL_GENERATOR_MLS_BASE_URL` / `..._ASSIGN_SECRET`) and must pick the gateway by the contract's `generator` value. Do not point mail contracts at the MLS process.
+If the mail generator already uses `SIGNAL_GENERATOR_BASE_URL`, Worthington needs a per-generator base URL and secret (for example `SIGNAL_GENERATOR_MLS_BASE_URL` / `..._ASSIGN_SECRET`) and must pick the gateway by the contract's `generator` value. Do not point mail contracts at the MLS process.
 
 ---
 
@@ -60,7 +60,7 @@ Steps:
 1. Validate with the same rules the generator applies (port `validateSubject`, `validateBinding`, `validateInterest`, `validateExpiresAt` from `src/signal/subject.js`; the rules are listed in the contract's *Validation* section). Invalid → `400 { "error": "<reason>" }`. `expiresAt` not strictly in the future → `400`. A neighbourhood hire with `binding.propertyId` → `400`.
 2. Geocode an address subject with the shared geocoder when possible (open item: which geocoder). Compute `subject_key`.
 3. Same user, same `subject_key`:
-   - `active` row → `200 { "assignStatus": "accepted", "contract" }`, **do not call the generator**.
+   - `active` row → `200 { "assignStatus": "accepted", "contract" }`, do not call the generator.
    - `paused` row → `409 { "error": "A paused contract already exists for this subject", "contract" }`.
    - `pending`, `rejected`, `revoked` or `expired` row → reuse it: new credential, back to `pending`, assign again.
 4. Otherwise create the row (`pending`). Mint the credential (32 random bytes, base64url), store only its SHA-256 hex.
@@ -120,8 +120,8 @@ Read `tier` and `priority` from the envelope; they are not new `/signals` fields
 ## 6. Gateway: MLS scrape and messages
 
 Extend `HttpSignalGeneratorGateway` (and the admin routes that call it):
-- **Scrape** for an MLS contract: `POST /scrape { "contractId" }`. Do not apply the mail-only `days` / participants checks. The generator answers `202 { accepted: true }` or `409` (already running); same handling as mail.
-- **Messages** for an MLS contract: `POST /messages { "contractId", "listingId" }`, where `listingId` is a `listingKey` such as `TREB:X1234567`. Expect `201 { status: "submitted", contractId, listingId }`, `200 { status: "duplicate", … }` or `500 { status: "failed", …, reason }`. Require `listingId` in the `200`/`201` body the same way mail requires `emailId`.
+- Scrape for an MLS contract: `POST /scrape { "contractId" }`. Do not apply the mail-only `days` / participants checks. The generator answers `202 { accepted: true }` or `409` (already running); same handling as mail.
+- Messages for an MLS contract: `POST /messages { "contractId", "listingId" }`, where `listingId` is a `listingKey` such as `TREB:X1234567`. Expect `201 { status: "submitted", contractId, listingId }`, `200 { status: "duplicate", … }` or `500 { status: "failed", …, reason }`. Require `listingId` in the `200`/`201` body the same way mail requires `emailId`.
 
 ## 7. Pause, resume and expiry
 
@@ -135,12 +135,12 @@ New admin routes (permission `create`; contract must belong to the user; empty b
 | No such contract for this user | `404 { "error": "Contract not found" }` |
 | Pause when status is not `active` or `paused` | `400 { "error": "Contract cannot be paused" }` |
 | Resume when status is not `paused` | `400 { "error": "Contract cannot be resumed" }` |
-| Generator unreachable | `502 { "error": "Failed to forward to signal generator" }` and **leave the status unchanged** |
+| Generator unreachable | `502 { "error": "Failed to forward to signal generator" }` and leave the status unchanged |
 | Gateway not configured | `503 { "error": "Signal generator is not configured" }` |
 
 Credential hashes are not replaced on pause or resume. While `paused`, admin scrape and messages answer `400 { "error": "Signal generator contract is not active" }`.
 
-**Expiry job** (e.g. every few minutes): for `active` or `paused` rows with `expires_at <= now`, set `expired`, replace the credential hash, and call `POST /revoke { contractId }` (best effort, like DELETE). An expired contract cannot be paused or resumed; hiring the same subject again reuses the row.
+Expiry job (e.g. every few minutes): for `active` or `paused` rows with `expires_at <= now`, set `expired`, replace the credential hash, and call `POST /revoke { contractId }` (best effort, like DELETE). An expired contract cannot be paused or resumed; hiring the same subject again reuses the row.
 
 ## 8. Staff views
 
@@ -150,7 +150,7 @@ Credential hashes are not replaced on pause or resume. While `paused`, admin scr
 
 ## Acceptance tests (Worthington side)
 
-**Working reference:** [`scripts/worthington-sim.js`](../scripts/worthington-sim.js) is a small in-memory copy of this whole spec (hire, list, revoke, pause/resume, scrape, messages, `POST /signals` with the listing gate, expiry). `npm run acceptance` runs the real generator against it and checks tests 1–8 below (34 checks, all passing). It never contacts Worthington; use it as a reference while building the real changes.
+Working reference: [`scripts/worthington-sim.js`](../scripts/worthington-sim.js) is a small in-memory copy of this whole spec (hire, list, revoke, pause/resume, scrape, messages, `POST /signals` with the listing gate, expiry). `npm run acceptance` runs the real generator against it and checks tests 1–8 below (34 checks, all passing). It never contacts Worthington; use it as a reference while building the real changes.
 
 Run these against a test generator (`npm run generator` with `MLS_FIXTURE_FILE=samples/mls-fixture.json`) or the hosted one with a test user.
 
@@ -172,14 +172,14 @@ Geocoder vendor; which data source and its terms; whether Worthington creates pr
 
 ## Checked against Worthington's code
 
-Read (not changed) from `Worthington-AI/worthington-official` at `89021471` (main, 26 Nov 2026). Worthington had no MLS or listing-signal support at that commit, so every change above was needed; all ten are built in [`worthington-patch/`](../worthington-patch/README.md). Three points were not in the sections above; they are marked **new**.
+Read (not changed) from `Worthington-AI/worthington-official` at `89021471` (main, 26 Nov 2026). Worthington had no MLS or listing-signal support at that commit, so every change above was needed; all ten are built in [`worthington-patch/`](../worthington-patch/README.md). Three points were not in the sections above; they are marked new.
 
 | # | File in Worthington | Today | Change for MLS |
 |---|---|---|---|
-| 1 | `domain/src/signals/signal.ts` | `SIGNAL_TYPES = ['raw', 'linkedin', 'email']` | **new:** add `'listing'` |
-| 2 | `application/src/signals/ingest-signal.ts` → `assertAcceptedSignalType` | accepts only `raw` and `email` for every signal, before any contract check | **new:** accept `listing`, and register a listing processor beside `email-signal-processor.ts` (the listing gate of section 4, then Identify of section 5) |
+| 1 | `domain/src/signals/signal.ts` | `SIGNAL_TYPES = ['raw', 'linkedin', 'email']` | new: add `'listing'` |
+| 2 | `application/src/signals/ingest-signal.ts` → `assertAcceptedSignalType` | accepts only `raw` and `email` for every signal, before any contract check | new: accept `listing`, and register a listing processor beside `email-signal-processor.ts` (the listing gate of section 4, then Identify of section 5) |
 | 3 | `src/api/routes/signals.ts` → `assertContractSubmit` | requires `signalType: 'email'` and `sourceType: 'unipile'` | for an MLS contract require `listing` / `mls` (section 3) |
-| 4 | same function | when the contract has no binding, any non-null `content.contact` or `content.property` is refused: `400 property does not match contract binding` | **new:** allow the `content.property` (and `content.contact`) anchors on MLS contracts. Dan's contract has the generator fill `content.property` with the civic line on unbound address watches and neighbourhood watches, so Identify can match a property; today every such signal would be refused. The three binding ids stay `null`, which already passes. |
+| 4 | same function | when the contract has no binding, any non-null `content.contact` or `content.property` is refused: `400 property does not match contract binding` | new: allow the `content.property` (and `content.contact`) anchors on MLS contracts. Dan's contract has the generator fill `content.property` with the civic line on unbound address watches and neighbourhood watches, so Identify can match a property; today every such signal would be refused. The three binding ids stay `null`, which already passes. |
 | 5 | `ingest-signal.ts` → `anchorsFrom` | reads only `content.contact` and `content.property`; `content.address` is silently dropped | read `content.address` too, or have Identify match on `content.property` (the generator sends the civic line in both) |
 | 6 | `domain/src/signals/contract.ts` | `generator: 'email'`, mailbox subject only, statuses `pending / active / rejected / revoked`, no `expiresAt` | section 1: `mls`, the two MLS subjects, `paused` and `expired`, `expiresAt` |
 | 7 | `infrastructure/src/persistence/postgres/schema/signal-contracts.ts` | mailbox columns | the section 1 columns, through the repo's migration workflow (`docs/DATABASE-MIGRATIONS.md`) |
@@ -187,4 +187,4 @@ Read (not changed) from `Worthington-AI/worthington-official` at `89021471` (mai
 | 9 | `src/api/routes/admin-signal-generators.ts` | hire takes only `accountId`; scrape requires `days` or contacts | section 2 hire body; scrape with no `days` for MLS; the pause and resume routes |
 | 10 | `src/server.ts` (around line 536) | one gateway from `SIGNAL_GENERATOR_BASE_URL` / `SIGNAL_GENERATOR_ASSIGN_SECRET` | section 0: a gateway per generator, picked by the contract's `generator` |
 
-**Already compatible, no change:** the `/signals` auth middleware (an unknown Bearer token is treated as a generator credential), the field limits (`content.body` 256 KB, `sourceId` 512, `sender` and `subject` 500, `sourceType` 64) and the `receivedAt` format (the generator's ISO time with milliseconds and `Z` matches). The generator needs no change for any of these ten points.
+Already compatible, no change: the `/signals` auth middleware (an unknown Bearer token is treated as a generator credential), the field limits (`content.body` 256 KB, `sourceId` 512, `sender` and `subject` 500, `sourceType` 64) and the `receivedAt` format (the generator's ISO time with milliseconds and `Z` matches). The generator needs no change for any of these ten points.

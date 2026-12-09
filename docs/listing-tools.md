@@ -39,8 +39,8 @@ Filters for `list`, `sheets` and `export`: `--country --status --city --source -
 
 The CLI connects with `DATABASE_URL` (default `postgresql://mls:mls@localhost:5432/mls`, which matches the `db` service in `docker-compose.yml`). The `listings` and `history` tables are created on first use (`src/db.js`). Column names keep the camelCase field names from `src/schema.js`, so quote them in SQL: `SELECT "mlsNumber", "listPrice" FROM listings`. `photos` and `raw` are `jsonb`.
 
-- **No server?** `DATABASE_URL=pglite:data/pgdata` runs an embedded Postgres (PGlite, a dev dependency) in that folder. The tests use `pglite:memory`. Set `TEST_DATABASE_URL` to run them against a real, throwaway server (the test truncates both tables).
-- **Coming from the SQLite version?** `npm run migrate:sqlite` (or `node scripts/sqlite-to-postgres.js path/to/mls.db`) copies `data/mls.db` into `DATABASE_URL`. It is safe to run twice.
+- No server? `DATABASE_URL=pglite:data/pgdata` runs an embedded Postgres (PGlite, a dev dependency) in that folder. The tests use `pglite:memory`. Set `TEST_DATABASE_URL` to run them against a real, throwaway server (the test truncates both tables).
+- Coming from the SQLite version? `npm run migrate:sqlite` (or `node scripts/sqlite-to-postgres.js path/to/mls.db`) copies `data/mls.db` into `DATABASE_URL`. It is safe to run twice.
 
 ## Canada: Realtor.ca
 
@@ -54,11 +54,11 @@ The actor is [`scrapemind/realtor-ca-scraper`](https://apify.com/scrapemind/real
   - province names to two-letter codes
   - the postal code, pulled out of `AddressText`
 - Its docs list a cap of 500 listings per URL, so split big areas into several URLs.
-- **Sold data:** Realtor.ca doesn't publish sold prices publicly, and this actor doesn't claim to return them. Canadian sold comps need a board or brokerage data feed (for example a CREA DDF® or board IDX/VOW agreement) or a provider such as HouseSigma. Expect comps to work for US data only until you have one of those.
+- Sold data: Realtor.ca doesn't publish sold prices publicly, and this actor doesn't claim to return them. Canadian sold comps need a board or brokerage data feed (for example a CREA DDF® or board IDX/VOW agreement) or a provider such as HouseSigma. Expect comps to work for US data only until you have one of those.
 
 ## US data
 
-No official MLS API is open to us without a broker or board agreement, so for now the practical option is a community Apify actor on a portal site. These are the options that advertise **sold data**:
+No official MLS API is open to us without a broker or board agreement, so for now the practical option is a community Apify actor on a portal site. These are the options that advertise sold data:
 
 | Actor | Sites | Notes |
 |---|---|---|
@@ -67,19 +67,19 @@ No official MLS API is open to us without a broker or board agreement, so for no
 | [khadinakbar/redfin-all-in-one-scraper](https://apify.com/khadinakbar/redfin-all-in-one-scraper) | Redfin | Separate active and recently sold modes |
 | [sian.agency/redfin-property-scraper](https://apify.com/sian.agency/redfin-property-scraper) | Redfin | Sale + sold, plus market KPIs (median price, DOM) |
 
-**In use (free): [HomeHarvest](https://github.com/ZacharyHampton/HomeHarvest).** It's an MIT-licensed Python library that pulls Realtor.com listings, including **sold price and sold date**. There's no Apify account, token or per-result cost.
+In use (free): [HomeHarvest](https://github.com/ZacharyHampton/HomeHarvest). It's an MIT-licensed Python library that pulls Realtor.com listings, including sold price and sold date. There's no Apify account, token or per-result cost.
 
 - One-time setup: install Python 3.10+, then run `pip install -U homeharvest`.
 - The `us-sold` and `us-for-sale` jobs in `config/sources.json` use it (`"runner": "homeharvest"`). `node src/cli.js scrape us-sold` calls `scripts/homeharvest_fetch.py` and imports the result.
-- **Every state:** `us-all-sold` and `us-all-for-sale` run once per market in `config/us-markets.json` (the largest city in each state plus Washington, DC), pausing `HOMEHARVEST_PAUSE_MS` (default 3 s) between markets. Each market is stored as it arrives; a failed market is reported and skipped, so re-run to fill gaps. With several states in the database, `sheets` writes `index.html` as a list of states, one `state-xx.html` register per state, and links each sheet back to its state.
+- Every state: `us-all-sold` and `us-all-for-sale` run once per market in `config/us-markets.json` (the largest city in each state plus Washington, DC), pausing `HOMEHARVEST_PAUSE_MS` (default 3 s) between markets. Each market is stored as it arrives; a failed market is reported and skipped, so re-run to fill gaps. With several states in the database, `sheets` writes `index.html` as a list of states, one `state-xx.html` register per state, and links each sheet back to its state.
 - `pastDays` limits sold results to recent sales. Location can be a city ("Austin, TX"), a ZIP or an address.
 - Caveats: it covers Realtor.com only, and because it reads the live site it can break or get rate-limited if Realtor.com changes. Keep runs to modest volumes.
 
-**Paid fallback (disabled): `jonn/us-realestate-multisource`.** Its jobs, `us-sold-apify` and `us-for-sale-apify`, are kept in `config/sources.json` with `"disabled": true`. Remove that flag to use them (needs an Apify token, about $3 per 1,000 results).
+Paid fallback (disabled): `jonn/us-realestate-multisource`. Its jobs, `us-sold-apify` and `us-for-sale-apify`, are kept in `config/sources.json` with `"disabled": true`. Remove that flag to use them (needs an Apify token, about $3 per 1,000 results).
 
 - It searches Zillow, Realtor.com and Redfin in one run and merges duplicates into one row per property. The site list is shown as "Found on …" on each sheet.
 - Cost is about $3 per 1,000 results plus Apify residential-proxy usage. `maxResults` is capped at 1,000 per site.
-- **Sold caveat:** the actor documents no separate sold-price or sold-date fields. For `listingType: "sold"` runs, `price` is stored as the sale price, and the sold date stays empty, so the comps "months back" filter can't exclude old sales. Check this on the first real run. If the output does include sold fields, add their names to `mapMultisource` in `src/adapters/us.js`.
+- Sold caveat: the actor documents no separate sold-price or sold-date fields. For `listingType: "sold"` runs, `price` is stored as the sale price, and the sold date stays empty, so the comps "months back" filter can't exclude old sales. Check this on the first real run. If the output does include sold fields, add their names to `mapMultisource` in `src/adapters/us.js`.
 - Lot size units aren't documented. Small bare numbers are treated as acres.
 
 The adapter also still recognises single-site Zillow, Redfin and Realtor.com actor formats if you switch to one of the others above. If a field comes through empty, add the actor's key to the matching `pick(...)` alias list.
@@ -90,4 +90,4 @@ The schema is defined in `src/schema.js`, and its field names loosely follow RES
 `uid, source, country, mlsNumber, status, listPrice, soldPrice, soldDate, currency, propertyType, streetAddress, city, stateOrProvince, postalCode, latitude, longitude, bedrooms, bathrooms, livingAreaSqft, lotSizeSqft, yearBuilt, daysOnMarket, hoaFee, taxAnnual, description, photos, listingUrl, agentName, brokerage, board`.
 The raw scraped record is also kept in `listings.raw`, so you can re-map it later without scraping again.
 
-`samples/` holds **made-up** records in each source's shape. They aren't real listings.
+`samples/` holds made-up records in each source's shape. They aren't real listings.

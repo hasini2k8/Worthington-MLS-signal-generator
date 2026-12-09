@@ -6,10 +6,10 @@ The generator is one Docker container built from the `Dockerfile`. Worthington h
 
 | Need | Why |
 |---|---|
-| **Always on**, never put to sleep | The weekly cadence and the retries run inside the process. A host that sleeps idle services stops every watch. |
-| **Exactly one instance** | The scheduler must not run twice, and the watch file has one writer. |
-| **A persistent disk at `/data`** (1 GB is plenty) | `watches.json` holds the contracts and their credentials, and the snapshots decide what counts as a change. Losing them means re-sending baselines and inventories. |
-| **A public HTTPS address** | Worthington calls the generator, and the generator must reach `{API_BASE_URL}/signals`. |
+| Always on, never put to sleep | The weekly cadence and the retries run inside the process. A host that sleeps idle services stops every watch. |
+| Exactly one instance | The scheduler must not run twice, and the watch file has one writer. |
+| A persistent disk at `/data` (1 GB is plenty) | `watches.json` holds the contracts and their credentials, and the snapshots decide what counts as a change. Losing them means re-sending baselines and inventories. |
+| A public HTTPS address | Worthington calls the generator, and the generator must reach `{API_BASE_URL}/signals`. |
 
 ## Railway
 

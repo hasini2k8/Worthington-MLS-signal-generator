@@ -4,12 +4,12 @@ Choices the contract left open, behaviour worth knowing, and what the live check
 
 ## Choices the contract left open
 
-- **Adapter.** `realtor_ca` (Apify `scrapemind/realtor-ca-scraper`) is the default for `"provider": "mls"`. It reads the realtor.ca map for a box around the circle, then applies the exact radius. A read that hits `REALTOR_CA_MAX_LISTINGS` (500) is reported incomplete, so a dense circle fails instead of sending a partial inventory.
-- **Address watches need coordinates** with this adapter: from the geocoder (`GEOCODER=nominatim` or `geocodio`) or `address.lat`/`lng` on the hire. Without them the read fails and retries; the hire itself still succeeds. Nominatim is a stand-in until a geocoder is chosen.
-- **Realtor.ca only shows active listings.** Sold, terminated and expired listings disappear and are reported as `listing_removed` (`not_found`) after two weekly misses. A new MLS number at a home whose listing just vanished is reported as `relisted`.
-- **Floor-area filters** leave out listings whose size is unknown.
-- **`/metrics`** (Bearer assign secret) is for the generator's operators. Worthington doesn't call it.
-- **A known edge case** comes from the contract's `changeKey` formula: the same change repeating on one listing (799k → 749k, back up, then → 749k again) produces the same `sourceId`, and Worthington answers duplicate.
+- Adapter. `realtor_ca` (Apify `scrapemind/realtor-ca-scraper`) is the default for `"provider": "mls"`. It reads the realtor.ca map for a box around the circle, then applies the exact radius. A read that hits `REALTOR_CA_MAX_LISTINGS` (500) is reported incomplete, so a dense circle fails instead of sending a partial inventory.
+- Address watches need coordinates with this adapter: from the geocoder (`GEOCODER=nominatim` or `geocodio`) or `address.lat`/`lng` on the hire. Without them the read fails and retries; the hire itself still succeeds. Nominatim is a stand-in until a geocoder is chosen.
+- Realtor.ca only shows active listings. Sold, terminated and expired listings disappear and are reported as `listing_removed` (`not_found`) after two weekly misses. A new MLS number at a home whose listing just vanished is reported as `relisted`.
+- Floor-area filters leave out listings whose size is unknown.
+- `/metrics` (Bearer assign secret) is for the generator's operators. Worthington doesn't call it.
+- A known edge case comes from the contract's `changeKey` formula: the same change repeating on one listing (799k → 749k, back up, then → 749k again) produces the same `sourceId`, and Worthington answers duplicate.
 
 ## Dense areas
 
@@ -29,9 +29,9 @@ A merged listing keeps the first copy's `listingKey` for life, lists the other c
 
 ## Live checks (26 Nov 2026)
 
-- **Probe:** `node scripts/probe-realtor-ca.js 43.2557 -79.8711 1000 50` read 50 for-sale listings within 1 km of downtown Hamilton in 15 s, for about $0.04. MLS number, board, address, coordinates, price, type, description, photos and agent were present for all 50; size for 47, beds 48, baths 49, taxes 49. The 50 listings were only 31 distinct homes.
-- **Fixes from that run:** "Unit# N" suffixes parse as units, hyphenated house ranges ("267-269") stay house numbers, and lot-size bands ("under 1/2 acre") are dropped instead of read as 1 acre.
-- **End to end with real data:** an address watch on a unit listed on two boards sent one `property_baseline` with the bound `propertyId`. A 500 m neighbourhood watch in downtown Hamilton read 127 board copies, 88 inside the circle, which merged into 60 homes and 60 `listing_inventory` signals, all answered 201. Cost was a few cents.
+- Probe: `node scripts/probe-realtor-ca.js 43.2557 -79.8711 1000 50` read 50 for-sale listings within 1 km of downtown Hamilton in 15 s, for about $0.04. MLS number, board, address, coordinates, price, type, description, photos and agent were present for all 50; size for 47, beds 48, baths 49, taxes 49. The 50 listings were only 31 distinct homes.
+- Fixes from that run: "Unit# N" suffixes parse as units, hyphenated house ranges ("267-269") stay house numbers, and lot-size bands ("under 1/2 acre") are dropped instead of read as 1 acre.
+- End to end with real data: an address watch on a unit listed on two boards sent one `property_baseline` with the bound `propertyId`. A 500 m neighbourhood watch in downtown Hamilton read 127 board copies, 88 inside the circle, which merged into 60 homes and 60 `listing_inventory` signals, all answered 201. Cost was a few cents.
 
 ## Code map
 
@@ -50,4 +50,4 @@ A merged listing keeps the first copy's `listingKey` for life, lists the other c
 
 ## Explainer video
 
-`video/index.html` draws an 86-second explainer from a real read on a canvas and encodes it in the browser (WebCodecs, no ffmpeg). To rebuild it after a new read: `node scripts/video-data.js <GENERATOR_SNAPSHOT_DIR>`, then `npm run video:server`, open http://localhost:4180 and press **Render video**. The output goes to `output/video/`.
+`video/index.html` draws an 86-second explainer from a real read on a canvas and encodes it in the browser (WebCodecs, no ffmpeg). To rebuild it after a new read: `node scripts/video-data.js <GENERATOR_SNAPSHOT_DIR>`, then `npm run video:server`, open http://localhost:4180 and press Render video. The output goes to `output/video/`.

@@ -14,7 +14,7 @@ import { loadConfig } from './config.js';
 try { process.loadEnvFile?.('.env'); } catch { /* optional */ }
 
 function log(level, msg, fields = {}) {
-  // contractId / listingKey / eventType only — never envelopes, credentials or feed keys.
+  // contractId / listingKey / eventType only, never envelopes, credentials or feed keys.
   process.stderr.write(`${JSON.stringify({ at: new Date().toISOString(), level, msg, ...fields })}\n`);
 }
 

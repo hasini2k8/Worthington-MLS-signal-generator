@@ -4,7 +4,7 @@ How to run, configure and operate the generator, and how Worthington talks to it
 
 ## What it does
 
-Worthington hires a **watch** on a home (an address) or an area (a circle up to 3 km). The generator reads realtor.ca for that watch once a week, compares it with what it saw last time, and posts one signal per change to Worthington's `POST /signals`: a new listing, a price change, a status change, a relisting, a removal. The first read sends a starting picture (the address's listings, or every listing in the area).
+Worthington hires a watch on a home (an address) or an area (a circle up to 3 km). The generator reads realtor.ca for that watch once a week, compares it with what it saw last time, and posts one signal per change to Worthington's `POST /signals`: a new listing, a price change, a status change, a relisting, a removal. The first read sends a starting picture (the address's listings, or every listing in the area).
 
 ```
 Worthington ──/assign /revoke /pause /resume /scrape /messages──► generator
@@ -59,7 +59,7 @@ docker build -t mls-generator .
 docker run --env-file .env -p 8791:8791 -v mls-data:/data mls-generator
 ```
 
-**Playground:** `npm run playground` opens http://localhost:4300, a page that runs the real generator against a stand-in Worthington. Hire watches on a map, press Run now and see every signal Worthington would receive. It reads live realtor.ca by default (each read uses Apify credit, about 8¢ per 100 listings). `npm run playground -- --sample` uses made-up listings you can edit, for free.
+Playground: `npm run playground` opens http://localhost:4300, a page that runs the real generator against a stand-in Worthington. Hire watches on a map, press Run now and see every signal Worthington would receive. It reads live realtor.ca by default (each read uses Apify credit, about 8¢ per 100 listings). `npm run playground -- --sample` uses made-up listings you can edit, for free.
 
 ## Hiring a watch from Worthington
 
@@ -152,13 +152,13 @@ Leases are ignored.
 
 ## Day to day
 
-- **Cadence:** each watch reads once when hired, then every 7 days. A failed read retries after 1, 5, 15 and 60 minutes. Two watches on the same area share one read.
-- **Cost:** realtor.ca is read through Apify at about 8¢ per 100 listings read. Reads are cached for 12 hours, so a busy area watched by several users is paid for once.
-- **Logs:** one JSON line per event (hire, read start and finish with counts, each submit, failures with a reason). They never contain credentials or listing text. On Railway: `railway logs --service <service>`.
-- **Changing the Apify token on Railway:** `railway variable set REALTOR_CA_APIFY_TOKEN --stdin --service <service>`, then paste the token. Railway redeploys; watches and snapshots stay on the volume.
-- **Deploying a change:** `railway up --service <service>` from the repo (or connect the service to the GitHub repo so pushes to `main` deploy).
-- **Shutting down:** on SIGTERM it stops taking new work, finishes the listing it's on, and retries anything unsent soon after it starts again, with the same `sourceId`s.
-- **Keep it at one instance.** Two copies would run every watch twice and fight over the watch file.
+- Cadence: each watch reads once when hired, then every 7 days. A failed read retries after 1, 5, 15 and 60 minutes. Two watches on the same area share one read.
+- Cost: realtor.ca is read through Apify at about 8¢ per 100 listings read. Reads are cached for 12 hours, so a busy area watched by several users is paid for once.
+- Logs: one JSON line per event (hire, read start and finish with counts, each submit, failures with a reason). They never contain credentials or listing text. On Railway: `railway logs --service <service>`.
+- Changing the Apify token on Railway: `railway variable set REALTOR_CA_APIFY_TOKEN --stdin --service <service>`, then paste the token. Railway redeploys; watches and snapshots stay on the volume.
+- Deploying a change: `railway up --service <service>` from the repo (or connect the service to the GitHub repo so pushes to `main` deploy).
+- Shutting down: on SIGTERM it stops taking new work, finishes the listing it's on, and retries anything unsent soon after it starts again, with the same `sourceId`s.
+- Keep it at one instance. Two copies would run every watch twice and fight over the watch file.
 
 ## Tests
 

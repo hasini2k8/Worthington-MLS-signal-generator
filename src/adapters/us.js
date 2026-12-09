@@ -36,7 +36,7 @@ const SITE_LABEL = { zillow: 'Zillow', realtor: 'Realtor.com', redfin: 'Redfin' 
 
 const isMultisource = (r) => r.foundOnSources != null || r.sourceIds != null || r.priceBySource != null;
 
-/** listingUrls / sourceIds may be {site: value} or [value] or [{source, url}] — the docs don't show the shape. */
+/** listingUrls / sourceIds may be {site: value} or [value] or [{source, url}]; the docs don't show the shape. */
 function firstValue(v, key = 'url') {
   if (!v) return null;
   if (typeof v === 'string') return v;
@@ -87,7 +87,7 @@ function mapMultisource(r) {
   });
 }
 
-// ---- HomeHarvest (free, open source, Realtor.com) — flat snake_case columns ----
+// ---- HomeHarvest (free, open source, Realtor.com): flat snake_case columns ----
 const isHomeHarvest = (r) => 'zip_code' in r || 'full_street_line' in r || 'days_on_mls' in r || 'alt_photos' in r;
 
 function mapHomeHarvest(r) {
