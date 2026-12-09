@@ -57,6 +57,8 @@ Choices the spec left open, which are easy to change:
 - **Cross-board duplicates:** the 50 listings were only **31 distinct homes**. The same home is posted on two or three boards (TRREB, Cornerstone, Niagara), each with its own MLS number.
 - **Fixes from this run:** "Unit# N" suffixes now parse as units. Hyphenated house ranges ("267-269") stay house numbers. Lot-size bands ("under 1/2 acre") are dropped instead of being read as 1 acre.
 
+**Usage:** how to run, configure and operate it, and how Worthington calls it, is in [docs/USAGE.md](docs/USAGE.md).
+
 **Spec compliance:** every requirement is mapped to its code and test in [docs/spec-compliance.md](docs/spec-compliance.md).
 
 **Trying it by hand: `npm run playground`, then open http://localhost:4300**
