@@ -13,9 +13,9 @@ Worthington ◄──────────────────── POST
 
 It is a single Node process with no npm dependencies at runtime. Its state lives in two places on disk: a watch file (contracts and their credentials) and a snapshot folder (the last good read of each watch).
 
-## Where it runs now
+## Where it runs
 
-`https://mls-generator-production.up.railway.app` on Railway: one service built from the `Dockerfile`, a 1 GB volume at `/data`, settings as service variables. Moving it into Worthington's own Railway project is described in [`hosting.md`](./hosting.md).
+Worthington runs it on Railway: one service built from the `Dockerfile`, a 1 GB volume at `/data`, settings as service variables. Setting that up is described in [`hosting.md`](./hosting.md).
 
 ## Settings
 
@@ -154,9 +154,9 @@ Leases are ignored.
 
 - **Cadence:** each watch reads once when hired, then every 7 days. A failed read retries after 1, 5, 15 and 60 minutes. Two watches on the same area share one read.
 - **Cost:** realtor.ca is read through Apify at about 8¢ per 100 listings read. Reads are cached for 12 hours, so a busy area watched by several users is paid for once.
-- **Logs:** one JSON line per event (hire, read start and finish with counts, each submit, failures with a reason). They never contain credentials or listing text. On Railway: `railway logs --service mls-generator`.
-- **Changing the Apify token on Railway:** `railway variable set REALTOR_CA_APIFY_TOKEN --stdin --service mls-generator`, then paste the token. Railway redeploys; watches and snapshots stay on the volume.
-- **Deploying a change:** `railway up --service mls-generator` from the repo (or connect the service to the GitHub repo so pushes to `main` deploy).
+- **Logs:** one JSON line per event (hire, read start and finish with counts, each submit, failures with a reason). They never contain credentials or listing text. On Railway: `railway logs --service <service>`.
+- **Changing the Apify token on Railway:** `railway variable set REALTOR_CA_APIFY_TOKEN --stdin --service <service>`, then paste the token. Railway redeploys; watches and snapshots stay on the volume.
+- **Deploying a change:** `railway up --service <service>` from the repo (or connect the service to the GitHub repo so pushes to `main` deploy).
 - **Shutting down:** on SIGTERM it stops taking new work, finishes the listing it's on, and retries anything unsent soon after it starts again, with the same `sourceId`s.
 - **Keep it at one instance.** Two copies would run every watch twice and fight over the watch file.
 

@@ -15,7 +15,7 @@ Secrets on every host: `SIGNAL_GENERATOR_ASSIGN_SECRET` and `REALTOR_CA_APIFY_TO
 
 ### 1. Railway (production)
 
-Running now at `https://mls-generator-production.up.railway.app`: one service built from the `Dockerfile`, a 1 GB volume at `/data`, and the secrets set as service variables. Deploy changes with `railway up --service mls-generator`. The steps below also move it into Worthington's own Railway project.
+One service built from the `Dockerfile`, a 1 GB volume at `/data`, and the secrets set as service variables. Deploy changes with `railway up --service <service>`, or connect the service to this repo so pushes to `main` deploy.
 
 Worthington already runs its API and workers on its own hosting, and it is the only caller of the generator. Running the container next to the API is the simplest setup: no second account, no public origin to keep in sync, and the assign secret never leaves Worthington's secret store.
 
