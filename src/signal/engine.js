@@ -69,6 +69,11 @@ export class Engine {
       mergeCrossListings: false,
       // Opening-inventory cap for very dense circles: 0 = no cap, which is what the contract says.
       maxInventory: 0,
+      // Dense circles: the opening inventory goes out in pages of this many listings, one page per
+      // run, with the next run inventoryPageIntervalMs later (the shared cache makes those re-reads
+      // free). 0 = send it all in one run.
+      inventoryPageSize: 100,
+      inventoryPageIntervalMs: 600e3,
       baselineCapBytes: 200 * 1024,
       scrapeTimeoutMs: 45 * 60e3,
       now: () => Date.now(),
@@ -195,6 +200,23 @@ export class Engine {
     return { http: 200, body: { contractId, status: 'paused' } };
   }
 
+  /**
+   * Changes or clears expiresAt after hire (beyond the v1 contract, which only takes it on assign).
+   * Allowed while active or paused; an expired, revoked or rejected watch cannot be changed.
+   */
+  setExpiry(contractId, expiresAt) {
+    const w = this.store.get(contractId);
+    if (!w) return { http: 404, body: { error: 'Contract is not watched' } };
+    this.expireIfDue(w);
+    const cur = this.store.get(contractId);
+    if (cur.status !== 'active' && cur.status !== 'paused') return { http: 400, body: { error: 'Contract cannot be changed' } };
+    const e = validateExpiresAt(expiresAt, this.now());
+    if (!e.ok) return { http: 400, body: { error: e.reason } };
+    this.store.update(contractId, { expiresAt: e.expiresAt });
+    this.log('info', 'expiry changed', { contractId, expiresAt: e.expiresAt });
+    return { http: 200, body: { contractId, status: cur.status, expiresAt: e.expiresAt } };
+  }
+
   resume(contractId) {
     const w = this.store.get(contractId);
     if (!w) return { http: 404, body: { error: 'Contract is not watched' } };
@@ -280,7 +302,9 @@ export class Engine {
     this.store.update(contractId, {
       lastSuccessAt: this.iso(now), failureCount: 0, lastFailureReason: null,
       // Anything left unsubmitted (failed, or cut short by pause/shutdown) is retried soon, not in 7 days.
-      nextDueAt: this.iso(r.failures || r.counts.unsent ? now + this.submitRetryMs : now + this.cadenceMs + this.random() * this.jitterMs),
+      nextDueAt: this.iso(r.failures || r.counts.unsent ? now + this.submitRetryMs
+        : r.counts.deferred ? now + this.inventoryPageIntervalMs
+          : now + this.cadenceMs + this.random() * this.jitterMs),
       ...(r.firstRunDone && { firstRunCompleted: true }),
     });
     this.log('info', 'scrape success', { contractId, ...r.counts });
@@ -324,7 +348,7 @@ export class Engine {
     const seen = new Set(inSet.map((l) => l.listingKey));
     const firstRun = !w.firstRunCompleted;
 
-    // Optional safety cap (open decision, off by default): a neighbourhood whose opening inventory
+    // Optional hard cap (off by default; paging below usually suffices): a neighbourhood whose opening inventory
     // is larger than maxInventory sends nothing rather than a flood or a partial inventory. The
     // watch is flagged for staff to narrow, and the inventory goes out on a later run that fits.
     if (firstRun && kind === 'neighbourhood' && this.maxInventory > 0) {
@@ -409,7 +433,9 @@ export class Engine {
       if (leftReason) items.push({ candidates: ['listing_removed'], listing: rec.snapshot, previous: rec.snapshot, leftReason, commit: removed(key, leftReason) });
     }
 
-    const counts = { seen: sale.length, leasesDropped, inSet: inSet.length, crossListingsMerged: boardCopies - inSet.length, submitted: 0, duplicates: 0, skipped: 0, failures: 0, unsent: 0 };
+    const counts = { seen: sale.length, leasesDropped, inSet: inSet.length, crossListingsMerged: boardCopies - inSet.length, submitted: 0, duplicates: 0, skipped: 0, failures: 0, unsent: 0, deferred: 0 };
+    const paged = firstRun && kind === 'neighbourhood' && this.inventoryPageSize > 0;
+    let pageSent = 0;
     let firstRunOpen = 0;
     let stopped = false;
     for (const it of items) {
@@ -418,7 +444,10 @@ export class Engine {
       // Paused, expired, revoked or shutting down mid-run: stop at this listing boundary. What was
       // not submitted stays on the last good snapshot and goes out on the next run.
       if (stopped || this.draining || !this.isActive(this.store.get(id))) { stopped = true; counts.unsent++; if (it.firstRun) firstRunOpen++; continue; }
+      // A full page waits for the next run; it stays off the snapshot, so it is still inventory then.
+      if (paged && it.firstRun && pageSent >= this.inventoryPageSize) { counts.deferred++; firstRunOpen++; continue; }
       const r = await this.send(w, snap, adapter, page, observedAt, type, it, ambiguous);
+      if (paged && it.firstRun) pageSent++;
       if (r === 'ok' || r === 'duplicate') { counts[r === 'ok' ? 'submitted' : 'duplicates']++; continue; }
       counts.failures++;
       if (it.firstRun) firstRunOpen++;

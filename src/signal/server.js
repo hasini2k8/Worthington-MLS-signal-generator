@@ -1,6 +1,6 @@
 // HTTP surface of the MLS signal generator (Signal generator API + MLS extensions).
 //   GET  /health                       no auth
-//   POST /assign /revoke /scrape /messages /pause /resume   Bearer SIGNAL_GENERATOR_ASSIGN_SECRET
+//   POST /assign /revoke /scrape /messages /pause /resume /expiry   Bearer SIGNAL_GENERATOR_ASSIGN_SECRET
 //   GET  /metrics                      Bearer SIGNAL_GENERATOR_ASSIGN_SECRET (generator-local, not used by Worthington)
 import { createServer } from 'node:http';
 import { createHash, timingSafeEqual } from 'node:crypto';
@@ -53,6 +53,11 @@ export function createHandler({ engine, assignSecret, log = () => {} }) {
     async '/resume'(body) {
       if (!body.contractId) return { http: 400, body: { error: 'contractId is required' } };
       return engine.resume(String(body.contractId));
+    },
+    async '/expiry'(body) {
+      if (!body.contractId) return { http: 400, body: { error: 'contractId is required' } };
+      if (!('expiresAt' in body)) return { http: 400, body: { error: 'expiresAt is required (null clears it)' } };
+      return engine.setExpiry(String(body.contractId), body.expiresAt);
     },
     async '/scrape'(body) {
       if (!body.contractId) return { http: 400, body: { error: 'contractId is required' } };

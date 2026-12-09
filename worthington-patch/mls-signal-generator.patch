@@ -1,8 +1,8 @@
 diff --git a/.env.example b/.env.example
-index 9a851461..9f06351e 100644
+index 9a851461..a552dc05 100644
 --- a/.env.example
 +++ b/.env.example
-@@ -163,6 +163,14 @@ MICROSOFT_CLIENT_SECRET=
+@@ -163,6 +163,17 @@ MICROSOFT_CLIENT_SECRET=
  # GENERATOR_WATCH_FILE=
  # Generator uses API_BASE_URL for fetch proxy + POST /signals (same as the API process)
  
@@ -11,6 +11,9 @@ index 9a851461..9f06351e 100644
 +# SIGNAL_GENERATOR_ASSIGN_SECRET (32+ characters).
 +# SIGNAL_GENERATOR_MLS_BASE_URL=http://127.0.0.1:8792
 +# SIGNAL_GENERATOR_MLS_ASSIGN_SECRET=
++# true: a neighbourhood watch's listing_inventory / listing_new / relisted signal with no matching
++# property creates one in Identify. Default off: those signals are rejected unless a property matches.
++# MLS_CREATE_NEIGHBOURHOOD_PROPERTIES=false
 +# How often expired signal generator contracts are revoked (ms, default 5 minutes)
 +# SIGNAL_CONTRACT_EXPIRY_INTERVAL_MS=300000
 +
@@ -273,21 +276,22 @@ index 631d17ef..94d94cdf 100644
    };
  }
 diff --git a/application/src/index.ts b/application/src/index.ts
-index 3c50b886..51ce61f8 100644
+index 3c50b886..4720f82b 100644
 --- a/application/src/index.ts
 +++ b/application/src/index.ts
-@@ -300,6 +300,10 @@ export type {
+@@ -300,6 +300,11 @@ export type {
    SignalGeneratorScrapeResult,
    SignalGeneratorSubmitMessageInput,
    SignalGeneratorSubmitMessageResult,
 +  MlsSignalGeneratorGateway,
 +  SignalGeneratorPauseResult,
++  SignalGeneratorExpiryResult,
 +  SignalGeneratorSubmitListingInput,
 +  SignalGeneratorSubmitListingResult,
    TemplateGateway,
    CalendarGateway,
    VoiceGateway,
-@@ -490,6 +494,12 @@ export { SignalProcessorRegistry } from './signals/signal-processor-registry';
+@@ -490,6 +495,12 @@ export { SignalProcessorRegistry } from './signals/signal-processor-registry';
  export { RawSignalProcessor } from './signals/raw-signal-processor';
  export { EmailSignalProcessor } from './signals/email-signal-processor';
  export { LinkedInSignalProcessor } from './signals/linkedin-signal-processor';
@@ -300,13 +304,14 @@ index 3c50b886..51ce61f8 100644
  export { MemorySignalContractRepository } from './signals/memory-signal-contract-repository';
  export {
    assignSignalContract,
-@@ -510,6 +520,18 @@ export {
+@@ -510,6 +521,21 @@ export {
    RevokeSignalContractError,
  } from './signals/revoke-signal-contract';
  export type { RevokeSignalContractDeps } from './signals/revoke-signal-contract';
 +export {
 +  hireMlsSignalContract,
 +  setMlsContractPaused,
++  setMlsContractExpiry,
 +  expireDueSignalContracts,
 +} from './signals/mls-signal-contracts';
 +export type {
@@ -314,12 +319,14 @@ index 3c50b886..51ce61f8 100644
 +  HireMlsSignalContractResult,
 +  SetMlsContractPausedDeps,
 +  SetMlsContractPausedResult,
++  SetMlsContractExpiryDeps,
++  SetMlsContractExpiryResult,
 +  ExpireSignalContractsDeps,
 +} from './signals/mls-signal-contracts';
  export { issueSignalCredential, hashSignalCredential } from './signals/hash-signal-credential';
  export type { SignalProcessor, SignalProcessContext } from './signals/signal-processor';
  export { allowsBidirectionalChecks, latestMessageIsFromUser } from './signals/bidirectional';
-@@ -1098,7 +1120,12 @@ export {
+@@ -1098,7 +1124,12 @@ export {
    type ContactPipelineRerunSkipReason,
    type ContactPipelineStageDefinition,
  } from './admin/contact-pipeline-stages';
@@ -334,7 +341,7 @@ index 3c50b886..51ce61f8 100644
    rerunContactPipelineStage,
    type RerunContactPipelineStageInput,
 diff --git a/application/src/ports/gateways/SignalGeneratorGateway.ts b/application/src/ports/gateways/SignalGeneratorGateway.ts
-index 4664c5fe..8dc801c7 100644
+index 4664c5fe..38b6cf56 100644
 --- a/application/src/ports/gateways/SignalGeneratorGateway.ts
 +++ b/application/src/ports/gateways/SignalGeneratorGateway.ts
 @@ -1,12 +1,14 @@
@@ -365,7 +372,7 @@ index 4664c5fe..8dc801c7 100644
  
  export type SignalGeneratorScrapeResult =
    | { status: 'accepted'; contractId: string }
-@@ -42,3 +46,29 @@ export interface SignalGeneratorGateway {
+@@ -42,3 +46,37 @@ export interface SignalGeneratorGateway {
    enqueueScrape(input: SignalGeneratorScrapeInput): Promise<SignalGeneratorScrapeResult>;
    submitMessage(input: SignalGeneratorSubmitMessageInput): Promise<SignalGeneratorSubmitMessageResult>;
  }
@@ -389,37 +396,47 @@ index 4664c5fe..8dc801c7 100644
 +  | { status: 'duplicate'; contractId: string; listingId: string }
 +  | { status: 'failed'; contractId: string; listingId: string; reason: string };
 +
-+/** The MLS scraper signal generator: the shared contract plus pause, resume and one-listing submit. */
++/** The generator's answer to /expiry. A network failure throws. */
++export type SignalGeneratorExpiryResult =
++  | { status: 'changed'; contractId: string; expiresAt: Date | null }
++  | { status: 'not_found'; contractId: string }
++  | { status: 'refused'; contractId: string; reason: string };
++
++/** The MLS scraper signal generator: the shared contract plus pause, resume, expiry changes and one-listing submit. */
 +export interface MlsSignalGeneratorGateway extends SignalGeneratorGateway {
 +  pause(contractId: string): Promise<SignalGeneratorPauseResult>;
 +  resume(contractId: string): Promise<SignalGeneratorPauseResult>;
++  /** Changes or clears (null) expiresAt after hire. */
++  setExpiry(contractId: string, expiresAt: Date | null): Promise<SignalGeneratorExpiryResult>;
 +  submitListing(input: SignalGeneratorSubmitListingInput): Promise<SignalGeneratorSubmitListingResult>;
 +}
 diff --git a/application/src/ports/gateways/index.ts b/application/src/ports/gateways/index.ts
-index 2ab66f58..08e25f9d 100644
+index 2ab66f58..db388356 100644
 --- a/application/src/ports/gateways/index.ts
 +++ b/application/src/ports/gateways/index.ts
-@@ -93,6 +93,10 @@ export type {
+@@ -93,6 +93,11 @@ export type {
    SignalGeneratorScrapeResult,
    SignalGeneratorSubmitMessageInput,
    SignalGeneratorSubmitMessageResult,
 +  MlsSignalGeneratorGateway,
 +  SignalGeneratorPauseResult,
++  SignalGeneratorExpiryResult,
 +  SignalGeneratorSubmitListingInput,
 +  SignalGeneratorSubmitListingResult,
  } from './SignalGeneratorGateway';
  export type { TemplateGateway } from './TemplateGateway';
  export type { CalendarGateway } from './CalendarGateway';
 diff --git a/application/src/ports/index.ts b/application/src/ports/index.ts
-index a4a0ce3c..df989f22 100644
+index a4a0ce3c..902d6555 100644
 --- a/application/src/ports/index.ts
 +++ b/application/src/ports/index.ts
-@@ -280,6 +280,10 @@ export type {
+@@ -280,6 +280,11 @@ export type {
    SignalGeneratorScrapeResult,
    SignalGeneratorSubmitMessageInput,
    SignalGeneratorSubmitMessageResult,
 +  MlsSignalGeneratorGateway,
 +  SignalGeneratorPauseResult,
++  SignalGeneratorExpiryResult,
 +  SignalGeneratorSubmitListingInput,
 +  SignalGeneratorSubmitListingResult,
  } from './gateways/index';
@@ -470,10 +487,17 @@ index 537ae19b..161a6571 100644
      expect(vi.mocked(gateway.assign).mock.calls[0]![0].credential.length).toBeGreaterThan(10);
    });
 diff --git a/application/src/signals/ingest-signal.ts b/application/src/signals/ingest-signal.ts
-index d20b201a..2d8cfe38 100644
+index d20b201a..9d63be5c 100644
 --- a/application/src/signals/ingest-signal.ts
 +++ b/application/src/signals/ingest-signal.ts
-@@ -106,9 +106,11 @@ function optionalAnchor(value: unknown, field: string, max: number): string | nu
+@@ -1,5 +1,6 @@
+ import {
+   QUEUE_NAMES,
++  QUEUE_PRIORITY,
+   SIGNAL_BODY_MAX_BYTES,
+   SIGNAL_CONTEXT_MAX,
+   SIGNAL_SOURCE_ID_MAX,
+@@ -106,9 +107,11 @@ function optionalAnchor(value: unknown, field: string, max: number): string | nu
  }
  
  function anchorsFrom(content: Record<string, unknown>): SignalAnchors {
@@ -485,7 +509,7 @@ index d20b201a..2d8cfe38 100644
    };
  }
  
-@@ -152,8 +154,8 @@ function parseReceivedAt(value: unknown): Date | undefined {
+@@ -152,8 +155,8 @@ function parseReceivedAt(value: unknown): Date | undefined {
    return parsed;
  }
  
@@ -496,7 +520,7 @@ index d20b201a..2d8cfe38 100644
    throw new IngestSignalInvalidError('signalType is not accepted');
  }
  
-@@ -250,6 +252,7 @@ function validateInput(input: IngestSignalInput): void {
+@@ -250,6 +253,7 @@ function validateInput(input: IngestSignalInput): void {
        anchorsFrom({
          contact: input.anchors.contact,
          property: input.anchors.property,
@@ -504,7 +528,52 @@ index d20b201a..2d8cfe38 100644
        });
        return;
      case 'handle':
-@@ -355,14 +358,16 @@ async function redactForStorage(input: IngestSignalInput): Promise<IngestSignalI
+@@ -277,6 +281,21 @@ function storedResult(row: SignalRecord): IngestSignalResult {
+   return { httpStatus: 201, body: { signalId: row.signalId, status: 'stored' } };
+ }
+ 
++/**
++ * A listing envelope marks its opening inventory and baselines priority "low". Those can be
++ * hundreds at once for a new neighbourhood watch, so they queue behind everything else instead of
++ * delaying a user's emails. Anything unreadable counts as normal.
++ */
++export function isLowPriorityListing(row: Pick<SignalRecord, 'signalType' | 'body'>): boolean {
++  if (row.signalType !== 'listing' || !row.body) return false;
++  try {
++    const envelope = JSON.parse(row.body) as { priority?: unknown };
++    return envelope?.priority === 'low';
++  } catch {
++    return false;
++  }
++}
++
+ async function enqueueContent(
+   deps: { signalRepository: SignalRepository; queueGateway: QueueGateway },
+   row: SignalRecord,
+@@ -284,6 +303,7 @@ async function enqueueContent(
+ ): Promise<IngestSignalResult> {
+   if (row.jobId) return duplicateResult(row);
+   const jobId = signalJobId(row);
++  const low = isLowPriorityListing(row);
+   const data: SignalIdentifyJob = {
+     tenantId,
+     userId: row.userId,
+@@ -291,9 +311,13 @@ async function enqueueContent(
+     signalType: row.signalType,
+     sourceType: row.sourceType,
+     sourceId: row.sourceId,
++    ...(low ? { priority: 'low' as const } : {}),
+   };
+   try {
+-    await deps.queueGateway.enqueue(QUEUE_NAMES.SIGNAL_IDENTIFY, data, { jobId });
++    await deps.queueGateway.enqueue(QUEUE_NAMES.SIGNAL_IDENTIFY, data, {
++      jobId,
++      ...(low ? { priority: QUEUE_PRIORITY.LOW } : {}),
++    });
+   } catch (cause) {
+     throw new SignalEnqueueError(cause);
+   }
+@@ -355,14 +379,16 @@ async function redactForStorage(input: IngestSignalInput): Promise<IngestSignalI
    }
    const contact = rest.anchors.contact === null ? null : await redactField(rest.anchors.contact);
    const property = rest.anchors.property === null ? null : await redactField(rest.anchors.property);
@@ -524,13 +593,14 @@ index d20b201a..2d8cfe38 100644
  
 diff --git a/application/src/signals/listing-signal-processor.test.ts b/application/src/signals/listing-signal-processor.test.ts
 new file mode 100644
-index 00000000..495b00b1
+index 00000000..3c9ec50f
 --- /dev/null
 +++ b/application/src/signals/listing-signal-processor.test.ts
-@@ -0,0 +1,94 @@
+@@ -0,0 +1,177 @@
 +import { describe, expect, it } from 'vitest';
 +import type { SignalRecord } from '@project/domain';
 +import { ListingSignalProcessor, listingEnvelopeProblem } from './listing-signal-processor';
++import { isLowPriorityListing } from './ingest-signal';
 +import { SignalProcessorRegistry } from './signal-processor-registry';
 +
 +function envelope(overrides: Record<string, unknown> = {}): string {
@@ -592,13 +662,95 @@ index 00000000..495b00b1
 +  });
 +});
 +
-+describe('ListingSignalProcessor', () => {
-+  const processor = new ListingSignalProcessor();
++const PROP = '11111111-2222-4333-8444-555555555555';
++const CEDAR = { id: PROP, houseNumber: '88', streetName: 'Cedar Avenue', city: 'Hamilton', province: 'ON', postalCode: null };
++const addressSubject = { kind: 'property_address', provider: 'mls', address: { houseNumber: '88', streetName: 'Cedar Avenue', city: 'Hamilton', province: 'ON' } };
++const nbSubject = { kind: 'neighbourhood', provider: 'mls', centre: { lat: 43.25, lng: -79.87 }, radiusMeters: 1500 };
++const listingAt = { listingKey: 'TEST:X1234567', address: { houseNumber: '88', streetName: 'Cedar Avenue', city: 'Hamilton', province: 'ON', postalCode: 'L8P 1A1' } };
 +
-+  it('passes a valid envelope to Identify with nothing resolved yet', async () => {
-+    const decision = await processor.canProcess(signal(envelope()), { tenantId: 'tenant-1' });
-+    expect(decision).toMatchObject({ proceed: true, resolved: { contactId: null, propertyId: null } });
++function properties(rows: Array<typeof CEDAR> = []) {
++  const calls: string[] = [];
++  return {
++    calls,
++    repo: {
++      async findById(_t: string | null, _u: string, id: string) {
++        calls.push(`find:${id}`);
++        return (rows.find((row) => row.id === id) ?? null) as never;
++      },
++      async searchPage(_t: string | null, _u: string, filters: { addressQuery?: string }) {
++        calls.push(`search:${filters.addressQuery}`);
++        return { items: rows as never[], total: rows.length };
++      },
++    },
++  };
++}
++
++// Stored, then rejected by Identify as unresolved: never a 422, which the generator would not resend.
++const UNMATCHED = { proceed: true, facts: [], resolved: { contactId: null, propertyId: null } };
++
++describe('ListingSignalProcessor: which property', () => {
++  const ctx = { tenantId: 'tenant-1' };
++
++  it('attaches a bound watch to its own property, and only if this user has it', async () => {
++    const bound = envelope({ contract: { contractId: 'c-mls-1', subject: addressSubject, binding: { propertyId: PROP } } });
++    const found = new ListingSignalProcessor({ propertyRepository: properties([CEDAR]).repo });
++    expect(await found.canProcess(signal(bound), ctx)).toMatchObject({ proceed: true, facts: [], resolved: { contactId: null, propertyId: PROP } });
++    const missing = new ListingSignalProcessor({ propertyRepository: properties([]).repo });
++    expect(await missing.canProcess(signal(bound), ctx)).toMatchObject({ proceed: true, facts: [], resolved: { propertyId: null } });
 +  });
++
++  it('matches an unbound listing on the address anchor', async () => {
++    const { repo, calls } = properties([CEDAR]);
++    const unbound = envelope({ contract: { contractId: 'c-mls-1', subject: nbSubject, binding: null }, listing: listingAt });
++    const decision = await new ListingSignalProcessor({ propertyRepository: repo }).canProcess(signal(unbound), ctx);
++    expect(decision).toMatchObject({ proceed: true, resolved: { propertyId: PROP } });
++    expect(calls[0]).toBe('search:88 Cedar Avenue, Hamilton, ON, CA');
++  });
++
++  it('leaves it unmatched when two properties claim the address', async () => {
++    const twin = { ...CEDAR, id: '99999999-2222-4333-8444-555555555555' };
++    const unbound = envelope({ contract: { contractId: 'c-mls-1', subject: nbSubject, binding: null }, listing: listingAt });
++    const decision = await new ListingSignalProcessor({ propertyRepository: properties([CEDAR, twin]).repo }).canProcess(signal(unbound), ctx);
++    expect(decision).toMatchObject(UNMATCHED);
++  });
++
++  it('asks Identify to create the property for an unbound address watch', async () => {
++    const unbound = envelope({ contract: { contractId: 'c-mls-1', subject: addressSubject, binding: null }, listing: listingAt });
++    const decision = await new ListingSignalProcessor({ propertyRepository: properties([]).repo }).canProcess(signal(unbound), ctx);
++    expect(decision).toMatchObject({
++      proceed: true,
++      resolved: { propertyId: null },
++      facts: [{ kind: 'new_property', houseNumber: '88', streetName: 'Cedar Avenue', city: 'Hamilton', province: 'ON', postalCode: 'L8P 1A1' }],
++    });
++  });
++
++  it('creates neighbourhood properties only when turned on, and only for inventory and new listings', async () => {
++    const nb = (eventType: string) => signal(envelope({ eventType, contract: { contractId: 'c-mls-1', subject: nbSubject, binding: null }, listing: listingAt }));
++    const off = new ListingSignalProcessor({ propertyRepository: properties([]).repo });
++    expect(await off.canProcess(nb('listing_inventory'), ctx)).toMatchObject(UNMATCHED);
++    const on = new ListingSignalProcessor({ propertyRepository: properties([]).repo, createNeighbourhoodProperties: true });
++    for (const type of ['listing_inventory', 'listing_new', 'relisted']) {
++      expect(await on.canProcess(nb(type), ctx)).toMatchObject({ proceed: true, facts: [{ kind: 'new_property' }] });
++    }
++    expect(await on.canProcess(nb('price_change'), ctx)).toMatchObject(UNMATCHED);
++  });
++
++  it('matches nothing when no property repository is wired', async () => {
++    expect(await new ListingSignalProcessor().canProcess(signal(envelope()), ctx)).toMatchObject(UNMATCHED);
++  });
++});
++
++describe('isLowPriorityListing', () => {
++  it('is true only for a listing whose envelope says low', () => {
++    expect(isLowPriorityListing({ signalType: 'listing', body: envelope({ priority: 'low' }) })).toBe(true);
++    expect(isLowPriorityListing({ signalType: 'listing', body: envelope() })).toBe(false);
++    expect(isLowPriorityListing({ signalType: 'listing', body: 'not json' })).toBe(false);
++    expect(isLowPriorityListing({ signalType: 'raw', body: envelope({ priority: 'low' }) })).toBe(false);
++  });
++});
++
++describe('ListingSignalProcessor', () => {
++  const processor = new ListingSignalProcessor({ propertyRepository: properties([CEDAR]).repo });
 +
 +  it('refuses a malformed envelope with its reason', async () => {
 +    const decision = await processor.canProcess(signal(envelope({ tier: 'x' })), { tenantId: 'tenant-1' });
@@ -606,7 +758,7 @@ index 00000000..495b00b1
 +  });
 +
 +  it('never makes the listing agent a stakeholder', async () => {
-+    const decision = await processor.canProcess(signal(envelope()), { tenantId: 'tenant-1' });
++    const decision = await processor.canProcess(signal(envelope({ listing: listingAt })), { tenantId: 'tenant-1' });
 +    if (!decision.proceed) throw new Error('expected proceed');
 +    expect(processor.stakeholders(signal(envelope()), decision)).toEqual([]);
 +  });
@@ -624,11 +776,14 @@ index 00000000..495b00b1
 +});
 diff --git a/application/src/signals/listing-signal-processor.ts b/application/src/signals/listing-signal-processor.ts
 new file mode 100644
-index 00000000..d3ec75ab
+index 00000000..8e2779ce
 --- /dev/null
 +++ b/application/src/signals/listing-signal-processor.ts
-@@ -0,0 +1,104 @@
-+import type { GateDecision, ProcessableSignal, SignalRecord, SignalStakeholder } from '@project/domain';
+@@ -0,0 +1,182 @@
++import type { GateDecision, ProcessableSignal, SignalFact, SignalRecord, SignalStakeholder } from '@project/domain';
++import type { PropertyRepository } from '../ports/repositories/PropertyRepository';
++import { propertyIsExact } from './raw-signal-processor';
++import { isUuid, repositoryTenantId } from './repository-tenant';
 +import { executeProcessor } from './run-signal-processor';
 +import type { BidirectionalCheckContext, SignalProcessContext, SignalProcessor, SignalProcessorRun } from './signal-processor';
 +
@@ -691,14 +846,56 @@ index 00000000..d3ec75ab
 +  };
 +}
 +
++/** Event types that can create a property from a neighbourhood watch, when that is turned on. */
++const NEIGHBOURHOOD_CREATE_EVENTS: ReadonlySet<string> = new Set(['listing_inventory', 'listing_new', 'relisted']);
++const SEARCH_LIMIT = 25;
++
++export type ListingSignalProcessorDeps = {
++  propertyRepository?: Pick<PropertyRepository, 'findById' | 'searchPage'>;
++  /**
++   * Whether a neighbourhood listing with no matching property creates one (open decision; off
++   * by default, since a new 3 km watch can carry hundreds of listings).
++   */
++  createNeighbourhoodProperties?: boolean;
++};
++
++type ListingAddress = {
++  houseNumber?: unknown;
++  streetName?: unknown;
++  city?: unknown;
++  province?: unknown;
++  postalCode?: unknown;
++};
++
++const text = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
++
++function newPropertyFact(address: ListingAddress): Extract<SignalFact, { kind: 'new_property' }> | null {
++  const houseNumber = text(address.houseNumber);
++  const streetName = text(address.streetName);
++  const city = text(address.city);
++  if (!houseNumber || !streetName || !city) return null;
++  return {
++    kind: 'new_property',
++    houseNumber,
++    streetName,
++    city,
++    province: text(address.province) || null,
++    postalCode: text(address.postalCode) || null,
++  };
++}
++
 +/**
 + * MLS listing signals (`signalType: 'listing'`, from the MLS scraper signal generator).
 + * Third-party listing data: the listing agent named in the envelope is never made a stakeholder
-+ * or a contact. Identify attaches the signal to a property when one matches the anchors, and
-+ * rejects it otherwise; a listing never creates a property here.
++ * or a contact. The property comes from, in order: the watch's bound `propertyId`; one exact
++ * match on the address anchors; or a new property, for an address watch and (only when turned on)
++ * for a neighbourhood watch's inventory and new listings. With none of those the signal is still
++ * stored (POST /signals answers 201, so the generator does not resend it) and Identify rejects it.
 + */
 +export class ListingSignalProcessor implements SignalProcessor {
 +  readonly signalType = 'listing' as const;
++
++  constructor(private readonly deps: ListingSignalProcessorDeps = {}) {}
 +  /** A listing observation is a report about a property, not a two-sided exchange. */
 +  readonly bidirectional = false;
 +
@@ -710,15 +907,48 @@ index 00000000..d3ec75ab
 +    return null;
 +  }
 +
-+  async canProcess(signal: SignalRecord, _ctx: SignalProcessContext): Promise<GateDecision> {
++  async canProcess(signal: SignalRecord, ctx: SignalProcessContext): Promise<GateDecision> {
 +    const problem = listingEnvelopeProblem(signal.body);
 +    if (problem) return { proceed: false, reason: problem, facts: [] };
-+    return {
++    const envelope = JSON.parse(signal.body ?? '{}') as Record<string, unknown>;
++    const contract = envelope.contract as Record<string, unknown>;
++    const subject = isRecord(contract.subject) ? contract.subject : {};
++    const binding = isRecord(contract.binding) ? contract.binding : {};
++    const listing = envelope.listing as Record<string, unknown>;
++    const repo = this.deps.propertyRepository;
++    const tenantId = repositoryTenantId(ctx.tenantId);
++    const proceed = (propertyId: string | null, facts: SignalFact[] = []): GateDecision => ({
 +      proceed: true,
-+      facts: [],
++      facts,
 +      content: processable(signal),
-+      resolved: { contactId: null, propertyId: null },
-+    };
++      resolved: { contactId: null, propertyId },
++    });
++    const unmatched = (): GateDecision => proceed(null);
++    if (!repo) return unmatched();
++
++    const bound = text(binding.propertyId);
++    if (bound) {
++      // A bound watch only ever attaches to its own property, and only one this user can see.
++      const property = isUuid(bound) ? await repo.findById(tenantId, signal.userId, bound) : null;
++      return property ? proceed(property.id) : unmatched();
++    }
++
++    for (const query of [signal.anchors?.address, signal.anchors?.property]) {
++      const value = text(query);
++      if (!value) continue;
++      const page = await repo.searchPage(tenantId, signal.userId, { addressQuery: value, limit: SEARCH_LIMIT });
++      const exact = page.items.filter((property) => propertyIsExact(property, value));
++      if (exact.length === 1 && exact[0]) return proceed(exact[0].id);
++      if (exact.length > 1) return unmatched(); // two properties claim this address: staff decide
++    }
++
++    const address = (isRecord(listing.address) ? listing.address : subject.address) as ListingAddress | undefined;
++    const fact = address ? newPropertyFact(address) : null;
++    const createHere = subject.kind === 'property_address'
++      || (subject.kind === 'neighbourhood'
++        && this.deps.createNeighbourhoodProperties === true
++        && NEIGHBOURHOOD_CREATE_EVENTS.has(String(envelope.eventType)));
++    return fact && createHere ? proceed(null, [fact]) : unmatched();
 +  }
 +
 +  stakeholders(
@@ -930,12 +1160,12 @@ index 00000000..93d131f5
 +});
 diff --git a/application/src/signals/mls-signal-contracts.ts b/application/src/signals/mls-signal-contracts.ts
 new file mode 100644
-index 00000000..c425a229
+index 00000000..e7324e7f
 --- /dev/null
 +++ b/application/src/signals/mls-signal-contracts.ts
-@@ -0,0 +1,206 @@
+@@ -0,0 +1,255 @@
 +import { randomUUID } from 'node:crypto';
-+import { validateMlsHire, type MlsSignalContract, type SignalContract } from '@project/domain';
++import { validateMlsExpiresAt, validateMlsHire, type MlsSignalContract, type SignalContract } from '@project/domain';
 +import type {
 +  MlsSignalGeneratorGateway,
 +  SignalGeneratorGateway,
@@ -944,7 +1174,7 @@ index 00000000..c425a229
 +import { issueSignalCredential } from './hash-signal-credential';
 +
 +/**
-+ * MLS scraper signal generator contracts: hire, pause and resume, and expiry. The email
++ * MLS scraper signal generator contracts: hire, pause and resume, changing expiresAt, and expiry. The email
 + * generator's hire stays in `assign-signal-contract.ts`; revoke is shared.
 + */
 +
@@ -1105,6 +1335,55 @@ index 00000000..c425a229
 +  return { kind: 'ok', contract: updated };
 +}
 +
++export type SetMlsContractExpiryDeps = {
++  signalContractRepository: SignalContractRepository;
++  signalGeneratorGateway: Pick<MlsSignalGeneratorGateway, 'setExpiry'>;
++  now?: () => Date;
++};
++
++export type SetMlsContractExpiryResult =
++  | { kind: 'not_found' }
++  | { kind: 'invalid'; reason: string }
++  | { kind: 'cannot'; error: 'Contract cannot be changed' }
++  /** The generator was unreachable or answered unexpectedly. The row is unchanged. */
++  | { kind: 'forward_failed'; error: string }
++  | { kind: 'ok'; contract: SignalContract };
++
++/**
++ * Change or clear (null) an MLS contract's expiresAt after hire. The generator is told first and
++ * the row follows its answer, so the two never disagree on when the watch stops.
++ */
++export async function setMlsContractExpiry(
++  deps: SetMlsContractExpiryDeps,
++  input: { userId: string; contractId: string; expiresAt: unknown },
++): Promise<SetMlsContractExpiryResult> {
++  const now = deps.now?.() ?? new Date();
++  const row = await deps.signalContractRepository.findById(input.contractId);
++  if (!row || row.userId !== input.userId) return { kind: 'not_found' };
++  const parsed = validateMlsExpiresAt(input.expiresAt, now);
++  if (!parsed.ok) return { kind: 'invalid', reason: parsed.reason };
++  if (row.generator !== 'mls' || (row.status !== 'active' && row.status !== 'paused') || isPastExpiry(row, now)) {
++    return { kind: 'cannot', error: 'Contract cannot be changed' };
++  }
++
++  let answer;
++  try {
++    answer = await deps.signalGeneratorGateway.setExpiry(row.contractId, parsed.value);
++  } catch {
++    return { kind: 'forward_failed', error: 'Failed to forward to signal generator' };
++  }
++  if (answer.status === 'refused') return { kind: 'cannot', error: 'Contract cannot be changed' };
++  if (answer.status === 'not_found') {
++    return { kind: 'forward_failed', error: 'Signal generator does not watch this contract' };
++  }
++  const updated =
++    (await deps.signalContractRepository.update(row.contractId, { expiresAt: answer.expiresAt })) ?? {
++      ...row,
++      expiresAt: answer.expiresAt,
++    };
++  return { kind: 'ok', contract: updated };
++}
++
 +export type ExpireSignalContractsDeps = {
 +  signalContractRepository: SignalContractRepository;
 +  /** The gateway for the contract's generator, or null when that generator is not configured. */
@@ -1140,6 +1419,19 @@ index 00000000..c425a229
 +function isPastExpiry(contract: SignalContract, now: Date): boolean {
 +  return contract.expiresAt !== null && contract.expiresAt.getTime() <= now.getTime();
 +}
+diff --git a/application/src/signals/raw-signal-processor.ts b/application/src/signals/raw-signal-processor.ts
+index 551d9814..8ea3bfa4 100644
+--- a/application/src/signals/raw-signal-processor.ts
++++ b/application/src/signals/raw-signal-processor.ts
+@@ -146,7 +146,7 @@ function houseAndCityAgree(property: PropertyDocument, parsed: ParsedSignalAddre
+   return house === parsed.houseNumber.toLowerCase() && city === parsed.city.toLowerCase();
+ }
+ 
+-function propertyIsExact(property: PropertyDocument, query: string): boolean {
++export function propertyIsExact(property: PropertyDocument, query: string): boolean {
+   const target = collapsed(query);
+   if (!target) return false;
+   const pieces = [property.houseNumber, property.streetName, property.city, property.province, property.postalCode]
 diff --git a/application/src/signals/revoke-signal-contract.ts b/application/src/signals/revoke-signal-contract.ts
 index b5e0c90e..54f5da7f 100644
 --- a/application/src/signals/revoke-signal-contract.ts
@@ -1154,6 +1446,25 @@ index b5e0c90e..54f5da7f 100644
    const revoked =
      (await deps.signalContractRepository.update(existing.contractId, {
        status: 'revoked',
+diff --git a/application/src/signals/run-signal-processor.ts b/application/src/signals/run-signal-processor.ts
+index eb5e2a41..d9ea3f64 100644
+--- a/application/src/signals/run-signal-processor.ts
++++ b/application/src/signals/run-signal-processor.ts
+@@ -1,5 +1,6 @@
+ import {
+   QUEUE_NAMES,
++  QUEUE_PRIORITY,
+   SIGNAL_PRIMARY_UNRESOLVED_MESSAGE,
+   type SignalClassifyJob,
+   type SignalIdentifyJob,
+@@ -31,6 +32,7 @@ async function enqueueClassify(
+   };
+   await deps.queueGateway.enqueue(QUEUE_NAMES.SIGNAL_CLASSIFY, payload, {
+     jobId: buildBullMqJobId('signal-classify', signal.userId, signal.signalId),
++    ...(job.priority === 'low' ? { priority: QUEUE_PRIORITY.LOW } : {}),
+   });
+ }
+ 
 diff --git a/application/src/signals/signal-processor-registry.ts b/application/src/signals/signal-processor-registry.ts
 index 543d490f..69547520 100644
 --- a/application/src/signals/signal-processor-registry.ts
@@ -1784,7 +2095,7 @@ index 54bea183..22ad2ee6 100644
    if (!contactId) return false;
    return senderIsAccountOwner(signal.sender, user);
 diff --git a/domain/src/signals/signal.ts b/domain/src/signals/signal.ts
-index e3be210d..7f877117 100644
+index e3be210d..7637d27c 100644
 --- a/domain/src/signals/signal.ts
 +++ b/domain/src/signals/signal.ts
 @@ -1,4 +1,4 @@
@@ -1805,6 +2116,16 @@ index e3be210d..7f877117 100644
  }
  
  export type SignalFact =
+@@ -132,4 +137,9 @@ export interface SignalIdentifyJob {
+   signalType: SignalType;
+   sourceType: string;
+   sourceId: string;
++  /**
++   * Set only for a listing whose envelope says priority "low" (opening inventory and baselines).
++   * Identify and Classify then run those jobs after everything else.
++   */
++  priority?: 'low';
+ }
 diff --git a/infrastructure/drizzle/0111_signal_contracts_mls.sql b/infrastructure/drizzle/0111_signal_contracts_mls.sql
 new file mode 100644
 index 00000000..e67db4ff
@@ -1842,10 +2163,10 @@ index 82c5777d..afa58741 100644
  }
 \ No newline at end of file
 diff --git a/infrastructure/src/generators/HttpSignalGeneratorGateway.test.ts b/infrastructure/src/generators/HttpSignalGeneratorGateway.test.ts
-index 085a2139..24686f48 100644
+index 085a2139..16e03727 100644
 --- a/infrastructure/src/generators/HttpSignalGeneratorGateway.test.ts
 +++ b/infrastructure/src/generators/HttpSignalGeneratorGateway.test.ts
-@@ -133,3 +133,96 @@ describe('HttpSignalGeneratorGateway', () => {
+@@ -133,3 +133,114 @@ describe('HttpSignalGeneratorGateway', () => {
      );
    });
  });
@@ -1880,6 +2201,24 @@ index 085a2139..24686f48 100644
 +    await gateway.assign({ ...base, contractId: 'c-2' });
 +    expect(sentBody(fetchImpl, 0).expiresAt).toBe('2027-03-01T00:00:00.000Z');
 +    expect(sentBody(fetchImpl, 1)).not.toHaveProperty('expiresAt');
++  });
++
++  it('maps expiry answers and sends null to clear', async () => {
++    const { gateway, fetchImpl } = gatewayWith(
++      json(200, { contractId: 'c-1', status: 'active', expiresAt: '2099-06-01T00:00:00.000Z' }),
++      json(200, { contractId: 'c-1', status: 'paused', expiresAt: null }),
++      json(404, { error: 'Contract is not watched' }),
++      json(400, { error: 'Contract cannot be changed' }),
++    );
++    await expect(gateway.setExpiry('c-1', new Date('2099-06-01T00:00:00Z'))).resolves.toEqual({
++      status: 'changed', contractId: 'c-1', expiresAt: new Date('2099-06-01T00:00:00Z'),
++    });
++    await expect(gateway.setExpiry('c-1', null)).resolves.toEqual({ status: 'changed', contractId: 'c-1', expiresAt: null });
++    await expect(gateway.setExpiry('c-1', null)).resolves.toEqual({ status: 'not_found', contractId: 'c-1' });
++    await expect(gateway.setExpiry('c-1', null)).resolves.toEqual({ status: 'refused', contractId: 'c-1', reason: 'Contract cannot be changed' });
++    expect(sentBody(fetchImpl, 0)).toEqual({ contractId: 'c-1', expiresAt: '2099-06-01T00:00:00.000Z' });
++    expect(sentBody(fetchImpl, 1)).toEqual({ contractId: 'c-1', expiresAt: null });
++    expect((fetchImpl.mock.calls[0] as unknown as [string])[0]).toBe('http://mls.local/expiry');
 +  });
 +
 +  it('maps pause and resume answers', async () => {
@@ -1943,16 +2282,17 @@ index 085a2139..24686f48 100644
 +  });
 +});
 diff --git a/infrastructure/src/generators/HttpSignalGeneratorGateway.ts b/infrastructure/src/generators/HttpSignalGeneratorGateway.ts
-index 3e16f866..b7540dcc 100644
+index 3e16f866..364217a5 100644
 --- a/infrastructure/src/generators/HttpSignalGeneratorGateway.ts
 +++ b/infrastructure/src/generators/HttpSignalGeneratorGateway.ts
-@@ -1,11 +1,14 @@
+@@ -1,11 +1,15 @@
  import type {
 +  MlsSignalGeneratorGateway,
    SignalGeneratorAssignInput,
    SignalGeneratorAssignResult,
 -  SignalGeneratorGateway,
 +  SignalGeneratorPauseResult,
++  SignalGeneratorExpiryResult,
    SignalGeneratorRevokeResult,
    SignalGeneratorScrapeInput,
    SignalGeneratorScrapeResult,
@@ -1962,7 +2302,7 @@ index 3e16f866..b7540dcc 100644
    SignalGeneratorSubmitMessageResult,
  } from '@project/application';
  
-@@ -15,7 +18,11 @@ export type HttpSignalGeneratorGatewayOptions = {
+@@ -15,7 +19,11 @@ export type HttpSignalGeneratorGatewayOptions = {
    fetchImpl?: typeof fetch;
  };
  
@@ -1975,7 +2315,7 @@ index 3e16f866..b7540dcc 100644
    private readonly baseUrl: string;
    private readonly assignSecret: string;
    private readonly fetchImpl: typeof fetch;
-@@ -33,7 +40,7 @@ export class HttpSignalGeneratorGateway implements SignalGeneratorGateway {
+@@ -33,7 +41,7 @@ export class HttpSignalGeneratorGateway implements SignalGeneratorGateway {
          'content-type': 'application/json',
          authorization: `Bearer ${this.assignSecret}`,
        },
@@ -1984,7 +2324,7 @@ index 3e16f866..b7540dcc 100644
      });
      if (!response.ok) {
        throw new Error(`signal generator assign failed: ${response.status}`);
-@@ -75,7 +82,9 @@ export class HttpSignalGeneratorGateway implements SignalGeneratorGateway {
+@@ -75,7 +83,9 @@ export class HttpSignalGeneratorGateway implements SignalGeneratorGateway {
      const body =
        'participants' in input
          ? { contractId: input.contractId, participants: input.participants }
@@ -1995,7 +2335,7 @@ index 3e16f866..b7540dcc 100644
      const response = await this.fetchImpl(`${this.baseUrl}/scrape`, {
        method: 'POST',
        headers: {
-@@ -132,4 +141,74 @@ export class HttpSignalGeneratorGateway implements SignalGeneratorGateway {
+@@ -132,4 +142,90 @@ export class HttpSignalGeneratorGateway implements SignalGeneratorGateway {
              : `signal generator message submit failed: ${response.status}`,
      };
    }
@@ -2005,6 +2345,22 @@ index 3e16f866..b7540dcc 100644
 +
 +  async resume(contractId: string): Promise<SignalGeneratorPauseResult> {
 +    return this.pauseOrResume('/resume', contractId);
++  }
++
++  async setExpiry(contractId: string, expiresAt: Date | null): Promise<SignalGeneratorExpiryResult> {
++    const response = await this.post('/expiry', {
++      contractId,
++      expiresAt: expiresAt ? expiresAt.toISOString() : null,
++    });
++    const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
++    if (response.status === 404) return { status: 'not_found', contractId };
++    if (response.status === 400) {
++      return { status: 'refused', contractId, reason: errorText(body) ?? 'refused' };
++    }
++    if (response.ok && body.contractId === contractId && (body.expiresAt === null || typeof body.expiresAt === 'string')) {
++      return { status: 'changed', contractId, expiresAt: body.expiresAt ? new Date(body.expiresAt) : null };
++    }
++    throw new Error(`signal generator expiry failed: ${response.status}`);
 +  }
 +
 +  async submitListing(
@@ -2280,14 +2636,14 @@ index dace19af..4d674529 100644
    ],
  );
 diff --git a/src/api/admin-route-permissions.ts b/src/api/admin-route-permissions.ts
-index 4cc93ed2..ea85ed31 100644
+index 4cc93ed2..317e5964 100644
 --- a/src/api/admin-route-permissions.ts
 +++ b/src/api/admin-route-permissions.ts
 @@ -60,6 +60,7 @@ export const ADMIN_ROUTE_PERMISSIONS: ReadonlyArray<RoutePermissionRule> = [
    { methods: ['POST'], pattern: /^\/users\/[^/]+\/providers\/(google|microsoft|unipile)\/revalidate-sms\/?$/, resource: 'administration.connections', action: 'update' },
    { methods: ['GET'], pattern: /^\/users\/[^/]+\/signal-generators\/?$/, resource: 'administration.connections', action: 'read' },
    { methods: ['POST'], pattern: /^\/users\/[^/]+\/signal-generators\/[^/]+\/scrape\/?$/, resource: 'administration.connections', action: 'create' },
-+  { methods: ['POST'], pattern: /^\/users\/[^/]+\/signal-generators\/[^/]+\/(pause|resume)\/?$/, resource: 'administration.connections', action: 'create' },
++  { methods: ['POST'], pattern: /^\/users\/[^/]+\/signal-generators\/[^/]+\/(pause|resume|expiry)\/?$/, resource: 'administration.connections', action: 'create' },
    { methods: ['POST'], pattern: /^\/users\/[^/]+\/signal-generators\/?$/, resource: 'administration.connections', action: 'create' },
    { methods: ['DELETE'], pattern: /^\/users\/[^/]+\/signal-generators\/[^/]+\/?$/, resource: 'administration.connections', action: 'delete' },
    { methods: ['GET'], pattern: /^\/users\/[^/]+\/?$/, resource: 'user_management', action: 'read' },
@@ -2313,7 +2669,7 @@ index 783ba22b..6c962150 100644
    staffSignalReader: StaffSignalReader;
    signalProcessors: SignalProcessorRegistry;
 diff --git a/src/api/routes/admin-signal-generators.test.ts b/src/api/routes/admin-signal-generators.test.ts
-index da9915b9..f6157aac 100644
+index da9915b9..13e9e54a 100644
 --- a/src/api/routes/admin-signal-generators.test.ts
 +++ b/src/api/routes/admin-signal-generators.test.ts
 @@ -1,6 +1,6 @@
@@ -2324,7 +2680,7 @@ index da9915b9..f6157aac 100644
  import type { UserDocument } from '@project/domain';
  import { createAdminSignalGeneratorRoutes } from './admin-signal-generators';
  
-@@ -330,3 +330,197 @@ describe('admin signal generators', () => {
+@@ -330,3 +330,236 @@ describe('admin signal generators', () => {
      expect(enqueueScrape).not.toHaveBeenCalled();
    });
  });
@@ -2345,6 +2701,7 @@ index da9915b9..f6157aac 100644
 +      pause: vi.fn(async (contractId: string) => ({ status: 'paused' as const, contractId })),
 +      resume: vi.fn(async (contractId: string) => ({ status: 'active' as const, contractId })),
 +      submitListing: vi.fn(),
++      setExpiry: vi.fn(async (contractId: string, expiresAt: Date | null) => ({ status: 'changed' as const, contractId, expiresAt })),
 +      ...overrides,
 +    } as MlsSignalGeneratorGateway;
 +  }
@@ -2366,7 +2723,7 @@ index da9915b9..f6157aac 100644
 +  }
 +
 +  async function act(
-+    action: 'pause' | 'resume' | 'scrape',
++    action: 'pause' | 'resume' | 'scrape' | 'expiry',
 +    contracts: MemorySignalContractRepository,
 +    gateway: MlsSignalGeneratorGateway | undefined,
 +    contractId: string,
@@ -2466,6 +2823,44 @@ index da9915b9..f6157aac 100644
 +    expect(resumeAgain.body).toEqual({ error: 'Contract cannot be resumed' });
 +  });
 +
++  it('changes and clears expiresAt after hire, while active or paused', async () => {
++    const contracts = new MemorySignalContractRepository();
++    const gateway = mlsGateway();
++    const contractId = contractIdOf(await hire(contracts, gateway, { ...hireBody, expiresAt: '2099-01-01T00:00:00Z' }));
++
++    const later = await act('expiry', contracts, gateway, contractId, { expiresAt: '2099-06-01T00:00:00Z' });
++    expect(later.statusCode).toBe(200);
++    expect(later.body).toEqual({ contract: { contractId, status: 'active', accountId: null, expiresAt: '2099-06-01T00:00:00.000Z' } });
++    expect(gateway.setExpiry).toHaveBeenCalledWith(contractId, new Date('2099-06-01T00:00:00Z'));
++    expect((await contracts.findById(contractId))?.expiresAt?.toISOString()).toBe('2099-06-01T00:00:00.000Z');
++
++    await act('pause', contracts, gateway, contractId);
++    const cleared = await act('expiry', contracts, gateway, contractId, { expiresAt: null });
++    expect(cleared.statusCode).toBe(200);
++    expect(cleared.body).toMatchObject({ contract: { status: 'paused', expiresAt: null } });
++
++    for (const body of [{}, { expiresAt: '2020-01-01T00:00:00Z' }, { expiresAt: '2099-01-01T00:00:00' }]) {
++      expect((await act('expiry', contracts, gateway, contractId, body)).statusCode).toBe(400);
++    }
++    expect(gateway.setExpiry).toHaveBeenCalledTimes(2);
++  });
++
++  it('refuses an expiry change on a revoked contract, and keeps the row when the generator is down', async () => {
++    const contracts = new MemorySignalContractRepository();
++    const contractId = contractIdOf(await hire(contracts, mlsGateway(), { ...hireBody, expiresAt: '2099-01-01T00:00:00Z' }));
++    const down = mlsGateway({ setExpiry: vi.fn(async () => { throw new Error('connect ECONNREFUSED'); }) });
++    const failed = await act('expiry', contracts, down, contractId, { expiresAt: null });
++    expect(failed.statusCode).toBe(502);
++    expect((await contracts.findById(contractId))?.expiresAt?.toISOString()).toBe('2099-01-01T00:00:00.000Z');
++
++    await contracts.update(contractId, { status: 'revoked' });
++    const gateway = mlsGateway();
++    const refused = await act('expiry', contracts, gateway, contractId, { expiresAt: null });
++    expect(refused.statusCode).toBe(400);
++    expect(refused.body).toEqual({ error: 'Contract cannot be changed' });
++    expect(gateway.setExpiry).not.toHaveBeenCalled();
++  });
++
 +  it('answers 502 and leaves the status alone when the generator is unreachable', async () => {
 +    const contracts = new MemorySignalContractRepository();
 +    const contractId = contractIdOf(await hire(contracts, mlsGateway()));
@@ -2523,16 +2918,17 @@ index da9915b9..f6157aac 100644
 +  });
 +});
 diff --git a/src/api/routes/admin-signal-generators.ts b/src/api/routes/admin-signal-generators.ts
-index 22220e67..e6106507 100644
+index 22220e67..8730a972 100644
 --- a/src/api/routes/admin-signal-generators.ts
 +++ b/src/api/routes/admin-signal-generators.ts
-@@ -3,12 +3,21 @@ import {
+@@ -3,12 +3,22 @@ import {
    AssignSignalContractError,
    RevokeSignalContractError,
    assignSignalContract,
 +  hireMlsSignalContract,
    revokeSignalContract,
 +  setMlsContractPaused,
++  setMlsContractExpiry,
 +  type MlsSignalGeneratorGateway,
    type SignalContractRepository,
    type SignalGeneratorGateway,
@@ -2549,7 +2945,7 @@ index 22220e67..e6106507 100644
  import { sendError } from '../middleware/error-handler';
  
  const MAILBOX_SCRAPE_MIN_DAYS = 1;
-@@ -58,6 +67,22 @@ function participantsFromMailContacts(items: MailContact[]): { contacts: number;
+@@ -58,6 +68,22 @@ function participantsFromMailContacts(items: MailContact[]): { contacts: number;
    return { contacts, participants };
  }
  
@@ -2572,7 +2968,7 @@ index 22220e67..e6106507 100644
  function requireAdmin(
    req: AdminRequest,
    res: Response,
-@@ -74,7 +99,10 @@ function requireAdmin(
+@@ -74,7 +100,10 @@ function requireAdmin(
  export function createAdminSignalGeneratorRoutes(ctx: {
    userRepository: UserRepository;
    signalContractRepository: SignalContractRepository;
@@ -2583,7 +2979,7 @@ index 22220e67..e6106507 100644
    listMailContactsPage?: (input: {
      accountId: string;
      cursor?: string;
-@@ -82,6 +110,8 @@ export function createAdminSignalGeneratorRoutes(ctx: {
+@@ -82,6 +111,8 @@ export function createAdminSignalGeneratorRoutes(ctx: {
    }) => Promise<MailContactPage>;
  }): Router {
    const router = Router({ mergeParams: true });
@@ -2592,7 +2988,7 @@ index 22220e67..e6106507 100644
  
    router.get('/users/:id/signal-generators', async (req: Request, res: Response) => {
      if (!requireAdmin(req as AdminRequest, res, 'read')) return;
-@@ -100,13 +130,7 @@ export function createAdminSignalGeneratorRoutes(ctx: {
+@@ -100,13 +131,7 @@ export function createAdminSignalGeneratorRoutes(ctx: {
        }));
        res.json({
          accounts,
@@ -2607,7 +3003,7 @@ index 22220e67..e6106507 100644
        });
      } catch (error) {
        sendError(res, 500, 'Failed to list signal generators', error);
-@@ -115,8 +139,12 @@ export function createAdminSignalGeneratorRoutes(ctx: {
+@@ -115,8 +140,12 @@ export function createAdminSignalGeneratorRoutes(ctx: {
  
    router.post('/users/:id/signal-generators', async (req: Request, res: Response) => {
      if (!requireAdmin(req as AdminRequest, res, 'create')) return;
@@ -2621,7 +3017,7 @@ index 22220e67..e6106507 100644
        return;
      }
      const accountId = typeof req.body?.accountId === 'string' ? req.body.accountId.trim() : '';
-@@ -138,7 +166,7 @@ export function createAdminSignalGeneratorRoutes(ctx: {
+@@ -138,7 +167,7 @@ export function createAdminSignalGeneratorRoutes(ctx: {
          contract: {
            contractId: result.contract.contractId,
            status: result.contract.status,
@@ -2630,7 +3026,7 @@ index 22220e67..e6106507 100644
            rejectedReason: result.contract.rejectedReason,
          },
        });
-@@ -153,8 +181,8 @@ export function createAdminSignalGeneratorRoutes(ctx: {
+@@ -153,8 +182,8 @@ export function createAdminSignalGeneratorRoutes(ctx: {
  
    router.delete('/users/:id/signal-generators/:contractId', async (req: Request, res: Response) => {
      if (!requireAdmin(req as AdminRequest, res, 'delete')) return;
@@ -2641,7 +3037,7 @@ index 22220e67..e6106507 100644
        return;
      }
      try {
-@@ -164,10 +192,15 @@ export function createAdminSignalGeneratorRoutes(ctx: {
+@@ -164,10 +193,15 @@ export function createAdminSignalGeneratorRoutes(ctx: {
          res.status(404).json({ error: 'Contract not found' });
          return;
        }
@@ -2658,7 +3054,7 @@ index 22220e67..e6106507 100644
          },
          { contractId },
        );
-@@ -175,7 +208,8 @@ export function createAdminSignalGeneratorRoutes(ctx: {
+@@ -175,7 +209,8 @@ export function createAdminSignalGeneratorRoutes(ctx: {
          contract: {
            contractId: revoked.contractId,
            status: revoked.status,
@@ -2668,7 +3064,7 @@ index 22220e67..e6106507 100644
          },
        });
      } catch (error) {
-@@ -189,6 +223,17 @@ export function createAdminSignalGeneratorRoutes(ctx: {
+@@ -189,6 +224,17 @@ export function createAdminSignalGeneratorRoutes(ctx: {
  
    router.post('/users/:id/signal-generators/:contractId/scrape', async (req: Request, res: Response) => {
      if (!requireAdmin(req as AdminRequest, res, 'create')) return;
@@ -2686,7 +3082,7 @@ index 22220e67..e6106507 100644
      if (!ctx.signalGeneratorGateway) {
        res.status(503).json({ error: 'Signal generator is not configured' });
        return;
-@@ -224,8 +269,8 @@ export function createAdminSignalGeneratorRoutes(ctx: {
+@@ -224,8 +270,8 @@ export function createAdminSignalGeneratorRoutes(ctx: {
      }
      try {
        const contractId = String(req.params.contractId ?? '');
@@ -2697,7 +3093,7 @@ index 22220e67..e6106507 100644
          res.status(404).json({ error: 'Contract not found' });
          return;
        }
-@@ -291,5 +336,139 @@ export function createAdminSignalGeneratorRoutes(ctx: {
+@@ -291,5 +337,200 @@ export function createAdminSignalGeneratorRoutes(ctx: {
      }
    });
  
@@ -2754,6 +3150,67 @@ index 22220e67..e6106507 100644
 +      }
 +    });
 +  }
++
++  // Change or clear expiresAt after hire: body { expiresAt: ISO-8601 with timezone | null }.
++  router.post('/users/:id/signal-generators/:contractId/expiry', async (req: Request, res: Response) => {
++    if (!requireAdmin(req as AdminRequest, res, 'create')) return;
++    try {
++      const userId = String(req.params.id ?? '');
++      const contractId = String(req.params.contractId ?? '');
++      const body = (req.body ?? {}) as Record<string, unknown>;
++      if (!('expiresAt' in body)) {
++        res.status(400).json({ error: 'expiresAt is required (null clears it)' });
++        return;
++      }
++      const existing = await ctx.signalContractRepository.findById(contractId);
++      if (!existing || existing.userId !== userId) {
++        res.status(404).json({ error: 'Contract not found' });
++        return;
++      }
++      if (!ctx.mlsSignalGeneratorGateway) {
++        res.status(503).json(NOT_CONFIGURED);
++        return;
++      }
++      const result = await setMlsContractExpiry(
++        {
++          signalContractRepository: ctx.signalContractRepository,
++          signalGeneratorGateway: ctx.mlsSignalGeneratorGateway,
++        },
++        { userId, contractId, expiresAt: body.expiresAt },
++      );
++      switch (result.kind) {
++        case 'ok':
++          res.json({
++            contract: {
++              contractId: result.contract.contractId,
++              status: result.contract.status,
++              accountId: null,
++              expiresAt: result.contract.expiresAt ? result.contract.expiresAt.toISOString() : null,
++            },
++          });
++          return;
++        case 'not_found':
++          res.status(404).json({ error: 'Contract not found' });
++          return;
++        case 'invalid':
++          res.status(400).json({ error: result.reason });
++          return;
++        case 'cannot':
++          res.status(400).json({ error: result.error });
++          return;
++        case 'forward_failed':
++          res.status(502).json({ error: result.error });
++          return;
++        default: {
++          const exhaustive: never = result;
++          sendError(res, 500, 'Failed to change contract expiry', exhaustive);
++          return;
++        }
++      }
++    } catch (error) {
++      sendError(res, 500, 'Failed to change contract expiry', error);
++    }
++  });
 +
 +  async function hireMls(req: Request, res: Response): Promise<void> {
 +    if (!ctx.mlsSignalGeneratorGateway) {
@@ -2850,7 +3307,7 @@ index a531ebef..a6c980f0 100644
      }),
    );
 diff --git a/src/api/routes/signals.test.ts b/src/api/routes/signals.test.ts
-index c12bef8b..d607475b 100644
+index c12bef8b..c4b41399 100644
 --- a/src/api/routes/signals.test.ts
 +++ b/src/api/routes/signals.test.ts
 @@ -10,7 +10,12 @@ import {
@@ -2867,7 +3324,7 @@ index c12bef8b..d607475b 100644
  import { __setSignalRedactionEngineForTests } from '@worthington/pii-scrub';
  import { createSignalsRoutes } from './signals';
  import type { SignalsAuthenticatedRequest } from '../middleware/signals-auth';
-@@ -480,3 +485,177 @@ describe('POST /signals', () => {
+@@ -480,3 +485,187 @@ describe('POST /signals', () => {
      expect(res.body).toMatchObject({ error: 'contractId does not match credential' });
    });
  });
@@ -3020,6 +3477,16 @@ index c12bef8b..d607475b 100644
 +    expect(res.body).toMatchObject({ error: 'unresolved', message: 'listing envelope is invalid: contract.contractId' });
 +  });
 +
++  it('returns 422 when the envelope binds a property the contract does not', async () => {
++    const other = { contract: { contractId, subject: addressSubject, binding: { propertyId: 'prop-other' } } };
++    const res = await submit(mlsContract({ propertyId: 'prop-1' }, addressSubject), listingBody({ propertyId: 'prop-1', body: envelope(other) }));
++    expect(res.statusCode).toBe(422);
++    expect(res.body).toMatchObject({ error: 'unresolved', message: 'listing envelope is invalid: contract.binding' });
++    const own = { contract: { contractId, subject: addressSubject, binding: { propertyId: 'prop-1' } } };
++    const ok = await submit(mlsContract({ propertyId: 'prop-1' }, addressSubject), listingBody({ propertyId: 'prop-1', body: envelope(own) }));
++    expect(ok.statusCode).toBe(201);
++  });
++
 +  it('returns 422 with a listing reason for a malformed envelope', async () => {
 +    const res = await submit(mlsContract(null, neighbourhoodSubject), listingBody({ body: envelope({ schema: 'something-else' }) }));
 +    expect(res.statusCode).toBe(422);
@@ -3046,7 +3513,7 @@ index c12bef8b..d607475b 100644
 +  });
 +});
 diff --git a/src/api/routes/signals.ts b/src/api/routes/signals.ts
-index 370bde3d..9668f14d 100644
+index 370bde3d..56ee0db2 100644
 --- a/src/api/routes/signals.ts
 +++ b/src/api/routes/signals.ts
 @@ -13,7 +13,7 @@ import {
@@ -3058,7 +3525,7 @@ index 370bde3d..9668f14d 100644
  import type { SignalsAuthenticatedRequest } from '../middleware/signals-auth';
  import { sendError } from '../middleware/error-handler';
  
-@@ -36,21 +36,44 @@ function assertContractSubmit(
+@@ -36,21 +36,55 @@ function assertContractSubmit(
    if (body.contractId !== contract.contractId) {
      throw new IngestSignalInvalidError('contractId does not match credential');
    }
@@ -3086,11 +3553,15 @@ index 370bde3d..9668f14d 100644
        }
      }
    }
-+  if (contract.generator === 'mls') assertListingEnvelopeContract(body, contract.contractId);
++  if (contract.generator === 'mls') assertListingEnvelopeContract(body, contract);
 +}
 +
-+/** The envelope's contract echo must be the contract the credential belongs to. */
-+function assertListingEnvelopeContract(body: Record<string, unknown>, contractId: string): void {
++/**
++ * The envelope's contract echo must be the contract the credential belongs to, and a propertyId in
++ * its binding must be the contract's own (Identify attaches a bound listing to that property).
++ */
++function assertListingEnvelopeContract(body: Record<string, unknown>, contract: SignalContract): void {
++  const { contractId } = contract;
 +  const content = isRecord(body.content) ? body.content : null;
 +  if (typeof content?.body !== 'string') return; // field validation reports the missing body
 +  let envelope: unknown;
@@ -3103,10 +3574,17 @@ index 370bde3d..9668f14d 100644
 +  if (echoed !== undefined && echoed !== contractId) {
 +    throw new SignalUnresolvedError('listing envelope is invalid: contract.contractId');
 +  }
++  const echoedBinding = isRecord(envelope) && isRecord(envelope.contract) && isRecord(envelope.contract.binding)
++    ? envelope.contract.binding
++    : null;
++  const sentProperty = echoedBinding?.propertyId ?? null;
++  if (sentProperty !== null && sentProperty !== (contract.binding?.propertyId ?? null)) {
++    throw new SignalUnresolvedError('listing envelope is invalid: contract.binding');
++  }
  }
  
  export function createSignalsRoutes(ctx: {
-@@ -76,7 +99,9 @@ export function createSignalsRoutes(ctx: {
+@@ -76,7 +110,9 @@ export function createSignalsRoutes(ctx: {
          const contract = await ctx.signalContractRepository.findByCredentialHash(
            hashSignalCredential(credential),
          );
@@ -3118,7 +3596,7 @@ index 370bde3d..9668f14d 100644
            return;
          }
 diff --git a/src/server.ts b/src/server.ts
-index 4fbe81ae..83282472 100644
+index 4fbe81ae..0d0a8746 100644
 --- a/src/server.ts
 +++ b/src/server.ts
 @@ -272,6 +272,7 @@ import {
@@ -3160,15 +3638,18 @@ index 4fbe81ae..83282472 100644
  
  const {
    userRepository,
-@@ -903,6 +911,7 @@ function buildSignalProcessors(
+@@ -903,6 +911,10 @@ function buildSignalProcessors(
        userRepository,
      }),
      linkedin: new LinkedInSignalProcessor(),
-+    listing: new ListingSignalProcessor(),
++    listing: new ListingSignalProcessor({
++      propertyRepository: repos.propertyRepository,
++      createNeighbourhoodProperties: process.env.MLS_CREATE_NEIGHBOURHOOD_PROPERTIES === 'true',
++    }),
    });
  }
  
-@@ -1723,6 +1732,7 @@ const app = createApp({
+@@ -1723,6 +1735,7 @@ const app = createApp({
    signalContractRepository: appRepos.signalContractRepository,
    signalsOnboardingProgressRepository: appRepos.signalsOnboardingProgressRepository,
    signalGeneratorGateway,
@@ -3176,7 +3657,7 @@ index 4fbe81ae..83282472 100644
    promptLibrary: appRepos.promptLibrary,
    staffSignalReader: appRepos.signalRepository,
    signalProcessors: appSignalProcessors,
-@@ -2341,6 +2351,12 @@ const workers = [
+@@ -2341,6 +2354,12 @@ const workers = [
      emailThreadRepository,
      sink: mailQueueSink,
    }),

@@ -911,3 +911,76 @@ test('config: SIGNALS_TIMEOUT_MS defaults to 30 s and must be at least 1 s', asy
   assert.ok(loadConfig({ ...base, SIGNALS_TIMEOUT_MS: '500' }).errors.some((e) => /SIGNALS_TIMEOUT_MS/.test(e)));
   assert.deepEqual(loadConfig({ ...base, SIGNALS_TIMEOUT_MS: '5000' }).errors, []);
 });
+
+// ---------------------------------------------------------------- dense areas + expiry changes
+
+test('dense area: the opening inventory goes out in pages, then later runs are normal', async () => {
+  const many = Array.from({ length: 5 }, (_, i) => L({ mlsNumber: `P${i}`, address: { houseNumber: String(10 + i) } }));
+  const g = await setup({ listings: many });
+  try {
+    g.engine.inventoryPageSize = 2;
+    g.engine.inventoryPageIntervalMs = 600e3;
+    await g.engine.assign(nbHire());
+    const first = await g.run('c-nb');
+    assert.equal(first.submitted, 2);
+    assert.equal(first.deferred, 3);
+    assert.equal(g.store.get('c-nb').firstRunCompleted, false);
+    assert.equal(Date.parse(g.store.get('c-nb').nextDueAt) - g.clock.t, 600e3, 'next page in 10 minutes, not 7 days');
+    g.clock.t += 600e3;
+    assert.equal((await g.run('c-nb')).submitted, 2);
+    g.clock.t += 600e3;
+    const last = await g.run('c-nb');
+    assert.equal(last.submitted, 1);
+    assert.equal(last.deferred, 0);
+    assert.ok(g.store.get('c-nb').firstRunCompleted);
+    const sent = g.signals();
+    assert.equal(sent.length, 5);
+    assert.ok(sent.every((s) => s.eventType === 'listing_inventory'), 'every page is inventory, never listing_new');
+    assert.equal(new Set(sent.map((s) => s.listing.listingKey)).size, 5, 'no listing sent twice');
+    assert.ok(Date.parse(g.store.get('c-nb').nextDueAt) - g.clock.t >= 7 * DAY, 'back on the weekly cadence');
+    // A change after the inventory is a normal change signal.
+    g.adapter.state.listings[0] = { ...many[0], listPrice: 700000 };
+    g.clock.t += 8 * DAY;
+    await g.run('c-nb');
+    assert.equal(g.signals().at(-1).eventType, 'price_change');
+  } finally { g.close(); }
+});
+
+test('expiry: expiresAt can be changed or cleared after hire, only while active or paused', async () => {
+  const g = await setup({ listings: [L()] });
+  try {
+    await g.engine.assign(nbHire({ expiresAt: new Date(T0 + 30 * DAY).toISOString() }));
+    const later = new Date(T0 + 90 * DAY).toISOString();
+    assert.deepEqual(await g.call('/expiry', { contractId: 'c-nb', expiresAt: later }), { status: 200, body: { contractId: 'c-nb', status: 'active', expiresAt: later } });
+    assert.equal(g.store.get('c-nb').expiresAt, later);
+    assert.equal((await g.call('/expiry', { contractId: 'c-nb', expiresAt: null })).body.expiresAt, null, 'null clears it');
+    assert.equal((await g.call('/expiry', { contractId: 'c-nb', expiresAt: '2020-01-01T00:00:00Z' })).status, 400, 'past');
+    assert.equal((await g.call('/expiry', { contractId: 'c-nb', expiresAt: '2030-01-01T00:00:00' })).status, 400, 'no timezone');
+    assert.equal((await g.call('/expiry', { contractId: 'c-nb' })).status, 400, 'expiresAt missing');
+    assert.equal((await g.call('/expiry', { contractId: 'nope', expiresAt: null })).status, 404);
+    assert.equal((await g.call('/expiry', { contractId: 'c-nb', expiresAt: null }, { secret: 'wrong' })).status, 401);
+    await g.call('/pause', { contractId: 'c-nb' });
+    assert.equal((await g.call('/expiry', { contractId: 'c-nb', expiresAt: later })).body.status, 'paused', 'allowed while paused');
+    // Shortened to the past by time passing: the watch expires and can no longer be changed.
+    g.clock.t = Date.parse(later) + 1000;
+    assert.equal((await g.call('/expiry', { contractId: 'c-nb', expiresAt: null })).status, 400);
+    assert.equal(g.store.get('c-nb').status, 'expired');
+  } finally { g.close(); }
+});
+
+test('config: inventory paging defaults to 100 listings every 10 minutes', () => {
+  const ok = { API_BASE_URL: 'https://w.example', SIGNAL_GENERATOR_ASSIGN_SECRET: 'x'.repeat(32), REALTOR_CA_APIFY_TOKEN: 't' };
+  const c = loadConfig(ok).config;
+  assert.equal(c.inventoryPageSize, 100);
+  assert.equal(c.inventoryPageIntervalMs, 600000);
+  assert.ok(loadConfig({ ...ok, MLS_INVENTORY_PAGE_SIZE: '-5' }).errors.some((e) => /MLS_INVENTORY_PAGE_SIZE/.test(e)));
+  assert.ok(loadConfig({ ...ok, MLS_CACHE_TTL_MS: '0' }).warnings.some((w) => /costs Apify credit/.test(w)));
+  assert.deepEqual(loadConfig({ ...ok, MLS_INVENTORY_PAGE_SIZE: '0' }).errors, []);
+});
+
+test('config: a Geocodio key is enough to turn Geocodio on', () => {
+  const ok = { API_BASE_URL: 'https://w.example', SIGNAL_GENERATOR_ASSIGN_SECRET: 'x'.repeat(32), REALTOR_CA_APIFY_TOKEN: 't' };
+  assert.equal(loadConfig(ok).config.geocoder, 'none');
+  assert.equal(loadConfig({ ...ok, GEOCODIO_API_KEY: 'k' }).config.geocoder, 'geocodio');
+  assert.equal(loadConfig({ ...ok, GEOCODIO_API_KEY: 'k', GEOCODER: 'none' }).config.geocoder, 'none', 'an explicit GEOCODER wins');
+});

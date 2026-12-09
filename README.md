@@ -3,7 +3,7 @@
 Watches MLS listings for Worthington. Worthington hires a watch on a home (an address) or an area (a circle up to 3 km). Once a week the generator reads realtor.ca for each watch, compares it with the last read, and posts one signal per change to Worthington's `POST /signals`: new listings, price changes, status changes, relistings and removals.
 
 ```
-Worthington ──/assign /revoke /pause /resume /scrape /messages──► generator
+Worthington ──/assign /revoke /pause /resume /expiry /scrape /messages──► generator
                                                                     │  realtor.ca via Apify (shared cache)
                                                                     │  drop leases · circle + filters · diff vs last good read
 Worthington ◄──────────────── POST /signals (one per change per watch) ┘

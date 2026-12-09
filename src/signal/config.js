@@ -11,8 +11,9 @@ const DEFAULTS = {
   MLS_CACHE_TTL_MS: String(12 * 3600e3),
   SHUTDOWN_TIMEOUT_MS: '60000',
   SIGNALS_TIMEOUT_MS: '30000',
-  GEOCODER: 'none',
   MLS_MAX_INVENTORY: '0',
+  MLS_INVENTORY_PAGE_SIZE: '100',
+  MLS_INVENTORY_PAGE_INTERVAL_MS: '600000',
 };
 
 export function loadConfig(env = process.env) {
@@ -31,11 +32,14 @@ export function loadConfig(env = process.env) {
     fixtureFile,
     defaultAdapter: v('MLS_DEFAULT_ADAPTER') ?? (fixtureFile ? 'fixture' : 'realtor_ca'),
     realtorCa: { maxListings: int('REALTOR_CA_MAX_LISTINGS'), maxSplits: int('REALTOR_CA_MAX_SPLITS'), hasToken: !!(v('REALTOR_CA_APIFY_TOKEN') ?? v('APIFY_TOKEN')) },
-    geocoder: v('GEOCODER'),
+    // Geocodio is the production geocoder: picked whenever its key is set, unless GEOCODER says otherwise.
+    geocoder: v('GEOCODER') ?? (v('GEOCODIO_API_KEY') ? 'geocodio' : 'none'),
     geocoderUserAgent: v('GEOCODER_USER_AGENT'),
     geocodioApiKey: v('GEOCODIO_API_KEY'),
     // 0 = no cap (the contract has none); see engine.maxInventory
     maxInventory: int('MLS_MAX_INVENTORY'),
+    inventoryPageSize: int('MLS_INVENTORY_PAGE_SIZE'),
+    inventoryPageIntervalMs: int('MLS_INVENTORY_PAGE_INTERVAL_MS'),
     mergeCrossListings: v('MLS_MERGE_CROSS_LISTINGS') === 'true',
     cacheTtlMs: int('MLS_CACHE_TTL_MS'),
     shutdownTimeoutMs: int('SHUTDOWN_TIMEOUT_MS'),
@@ -63,8 +67,11 @@ export function loadConfig(env = process.env) {
   if (!['none', 'nominatim', 'geocodio'].includes(config.geocoder)) errors.push(`GEOCODER must be none, nominatim or geocodio (got "${config.geocoder}")`);
   if (config.geocoder === 'geocodio' && !config.geocodioApiKey) errors.push('GEOCODER=geocodio needs GEOCODIO_API_KEY');
   if (!Number.isInteger(config.maxInventory) || config.maxInventory < 0) errors.push('MLS_MAX_INVENTORY must be 0 (no cap) or a positive integer');
+  if (!Number.isInteger(config.inventoryPageSize) || config.inventoryPageSize < 0) errors.push('MLS_INVENTORY_PAGE_SIZE must be 0 (no paging) or a positive integer');
+  if (!Number.isInteger(config.inventoryPageIntervalMs) || config.inventoryPageIntervalMs < 1000) errors.push('MLS_INVENTORY_PAGE_INTERVAL_MS must be an integer >= 1000');
+  if (config.inventoryPageSize > 0 && config.cacheTtlMs < config.inventoryPageIntervalMs) warnings.push('MLS_CACHE_TTL_MS is shorter than MLS_INVENTORY_PAGE_INTERVAL_MS: each inventory page re-reads the source and costs Apify credit');
   if (config.geocoder === 'nominatim' && !config.geocoderUserAgent) errors.push('GEOCODER=nominatim needs GEOCODER_USER_AGENT (OSM usage policy)');
-  if (config.geocoder === 'none') warnings.push('no geocoder: address watches need address.lat/lng on the hire, and "St"/"Street" hires are not deduped');
+  if (config.geocoder === 'none') warnings.push('no geocoder (set GEOCODIO_API_KEY): address watches need address.lat/lng on the hire, and "St"/"Street" hires are not deduped');
   if (!Number.isFinite(config.cacheTtlMs) || config.cacheTtlMs < 0) errors.push('MLS_CACHE_TTL_MS must be >= 0');
   if (!Number.isFinite(config.shutdownTimeoutMs) || config.shutdownTimeoutMs < 0) errors.push('SHUTDOWN_TIMEOUT_MS must be >= 0');
   if (!Number.isInteger(config.signalsTimeoutMs) || config.signalsTimeoutMs < 1000) errors.push('SIGNALS_TIMEOUT_MS must be an integer >= 1000');

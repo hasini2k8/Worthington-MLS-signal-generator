@@ -21,7 +21,7 @@ npm install
 No keys or settings needed. They use made-up listings.
 
 ```powershell
-npm test             # unit tests (45)
+npm test             # unit tests (49)
 npm run e2e          # full lifecycle over HTTP against a stand-in Worthington (22 checks)
 npm run acceptance   # against a local copy of Worthington's side (34 checks)
 ```
@@ -113,7 +113,7 @@ Fill in at least:
 | `APIFY_TOKEN` | Your Apify token |
 | `SIGNAL_GENERATOR_ASSIGN_SECRET` | A long random value; Worthington's API must use the same one |
 | `API_BASE_URL` | Worthington's API, for example `https://api.worthington.ai` |
-| `GEOCODER`, `GEOCODER_USER_AGENT` | `nominatim` and a contact string, so address watches can be placed on the map |
+| `GEOCODIO_API_KEY` | Your Geocodio key, so address watches can be placed on the map. Without one, `GEOCODER=nominatim` plus `GEOCODER_USER_AGENT` works for local runs. |
 
 Then check the setup and start it:
 

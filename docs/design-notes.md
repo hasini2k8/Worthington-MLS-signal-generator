@@ -5,7 +5,7 @@ Choices the contract left open, behaviour worth knowing, and what the live check
 ## Choices the contract left open
 
 - Adapter. `realtor_ca` (Apify `scrapemind/realtor-ca-scraper`) is the default for `"provider": "mls"`. It reads the realtor.ca map for a box around the circle, then applies the exact radius. A read that hits `REALTOR_CA_MAX_LISTINGS` (500) is reported incomplete, so a dense circle fails instead of sending a partial inventory.
-- Address watches need coordinates with this adapter: from the geocoder (`GEOCODER=nominatim` or `geocodio`) or `address.lat`/`lng` on the hire. Without them the read fails and retries; the hire itself still succeeds. Nominatim is a stand-in until a geocoder is chosen.
+- Address watches need coordinates with this adapter: from the geocoder (Geocodio, on whenever `GEOCODIO_API_KEY` is set; Nominatim for local runs) or `address.lat`/`lng` on the hire. Without them the read fails and retries; the hire itself still succeeds.
 - Realtor.ca only shows active listings. Sold, terminated and expired listings disappear and are reported as `listing_removed` (`not_found`) after two weekly misses. A new MLS number at a home whose listing just vanished is reported as `relisted`.
 - Floor-area filters leave out listings whose size is unknown.
 - `/metrics` (Bearer assign secret) is for the generator's operators. Worthington doesn't call it.
@@ -14,6 +14,17 @@ Choices the contract left open, behaviour worth knowing, and what the live check
 ## Dense areas
 
 When a realtor.ca read comes back full, the adapter splits the box into four tiles and re-reads only the tiles that touch the circle, up to `REALTOR_CA_MAX_SPLITS` levels (2 → at most 16 reads). A busy 3 km downtown circle gets a complete read instead of failing every week. If the smallest tile is still full, the read stays incomplete, so a partial inventory is never sent.
+
+The opening inventory of a busy circle can be several hundred listings. It goes out 100 per run (`MLS_INVENTORY_PAGE_SIZE`), with the next run 10 minutes later (`MLS_INVENTORY_PAGE_INTERVAL_MS`). Those re-reads come from the 12-hour shared cache, so they cost nothing on Apify. Listings not sent yet stay off the snapshot, so they still go out as `listing_inventory` and never as `listing_new`. Once the last page is out, the watch goes back to the weekly cadence. Worthington's side also queues these `priority: "low"` signals behind everything else.
+
+## The spec's open items
+
+| Item | What was built | Default |
+|---|---|---|
+| Neighbourhood properties | Worthington's listing processor picks the property in this order: the watch's bound `propertyId`, then one exact match on the listing's address, then a new property. A new one is created for an address watch, and for a neighbourhood's `listing_inventory` / `listing_new` / `relisted` only when `MLS_CREATE_NEIGHBOURHOOD_PROPERTIES=true`. A listing with no property is still stored (201, so the generator doesn't resend it), then Identify rejects it. | off for neighbourhoods |
+| `priority: "low"` | Low listings are queued at BullMQ priority `LOW` in Identify and Classify, behind emails and normal listings | on |
+| Cap for dense areas | Paging, above. The hard cap `MLS_MAX_INVENTORY` is still there | 100 per run; no hard cap |
+| Changing `expiresAt` after hire | Generator `POST /expiry`; Worthington admin `POST /admin/users/:id/signal-generators/:contractId/expiry` with `{ expiresAt }` or `null`. The generator is asked first and the row follows its answer | on |
 
 ## Cross-board merge (off by default)
 

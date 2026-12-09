@@ -8,7 +8,7 @@ Each line names where the requirement lives and the test that covers it (`test/s
 | Requirement | Where · test |
 |---|---|
 | `GET /health` with no auth returns `200 { ok: true }` | `server.js` · *routes* |
-| Bearer on `/assign /revoke /scrape /messages /pause /resume`, compared in constant time. A missing header, wrong secret or empty secret gets `401 { error: "Unauthorized" }` | `server.js bearerOk` · *assign validation*, *pause…* |
+| Bearer on `/assign /revoke /scrape /messages /pause /resume /expiry`, compared in constant time. A missing header, wrong secret or empty secret gets `401 { error: "Unauthorized" }` | `server.js bearerOk` · *assign validation*, *pause…* |
 | 1 MB JSON body limit | `server.js readBody` |
 | Shared routes, status codes and bodies unchanged | `server.js` |
 
@@ -138,7 +138,9 @@ Each line names where the requirement lives and the test that covers it (`test/s
 | Cross-board merge: one signal per home instead of one per board listing (`MLS_MERGE_CROSS_LISTINGS=true`). In the live Hamilton read, 88 board listings were 60 homes | off, which matches the spec's one signal per listing |
 | Tiling dense areas so a busy 3 km circle reads completely instead of failing at the 500-listing cap | on; when even the smallest tile is full, the read is still marked incomplete |
 | `GET /metrics` (Bearer), generator-local | on |
-| Geocodio geocoder (`GEOCODER=geocodio`, `GEOCODIO_API_KEY`): stores canonical addresses, only precise hits count | off until a geocoder is chosen |
+| Geocodio geocoder: stores canonical addresses, only precise hits count | on whenever `GEOCODIO_API_KEY` is set |
+| Opening inventory in pages (`MLS_INVENTORY_PAGE_SIZE`, `MLS_INVENTORY_PAGE_INTERVAL_MS`): a dense neighbourhood sends 100 listings per run, the next run 10 minutes later off the shared cache, until the inventory is out. Every page is `listing_inventory` and nothing is sent twice | on (100 / 10 min); `0` sends it all in one run |
+| Changing `expiresAt` after hire (`POST /expiry`, `null` clears it), while active or paused | on; Worthington's patch adds the admin route |
 | Opening-inventory cap (`MLS_MAX_INVENTORY`): a neighbourhood above the cap sends nothing, is flagged `inventoryTooLarge`, and goes out once it fits | off (0), as the contract has no cap |
 | CI: unit tests, end-to-end and the acceptance run against the Worthington copy on every push (`.github/workflows/test.yml`) | on |
 
@@ -146,7 +148,7 @@ Each line names where the requirement lives and the test that covers it (`test/s
 
 These are from *Worthington changes required* or *Remaining open items*:
 - Worthington changes: specified in [`worthington-mls-changes.md`](./worthington-mls-changes.md) and built as a patch in [`worthington-patch/`](../worthington-patch/README.md): `listing` / `mls` on `POST /signals`, the listing gate, MLS hires on the admin endpoint, pause/resume/expiry, and the gateway sending `listingId` (all ten items). It passes Worthington's own tests and an end-to-end run against this generator; Worthington's team still has to apply and deploy it.
-- Geocoder vendor: `GEOCODER=nominatim` is a stand-in.
+- Geocoder: Geocodio is wired and becomes active once Worthington sets `GEOCODIO_API_KEY`.
 - Source terms: realtor.ca via Apify was used for testing; poll limits and whether agent details and source URLs can be stored are still open.
 - Staging test: waits on Worthington hosting the generator ([`hosting.md`](./hosting.md)) and deploying the patch.
-- Open items Dan should decide: whether Worthington creates properties from neighbourhood signals, whether `priority: "low"` is honoured, a cap for dense circles, and changing `expiresAt` after hire.
+- The four open items at the end of the spec are built, each with a default Dan can change: neighbourhood properties (off; `MLS_CREATE_NEIGHBOURHOOD_PROPERTIES=true` in Worthington turns it on), `priority: "low"` queued behind other work in Identify and Classify (on), inventory paging for dense circles (on, 100 per run), and changing `expiresAt` after hire (admin `POST …/expiry`).

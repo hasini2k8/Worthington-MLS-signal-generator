@@ -115,7 +115,10 @@ Read `tier` and `priority` from the envelope; they are not new `/signals` fields
 
 - Bound `propertyId` → attach to that property.
 - Unbound → may match on `content.address` / `content.property` (civic line or MLS number).
-- Neighbourhood `listing_inventory` / `listing_new` arrive once per watching contract. They are not requests to create a property; whether Worthington creates one is an open decision for Dan.
+- Neighbourhood `listing_inventory` / `listing_new` arrive once per watching contract. They are not requests to create a property. The patch creates one only when `MLS_CREATE_NEIGHBOURHOOD_PROPERTIES=true` (off by default); an unbound address watch with no match does create its property.
+- No property: the signal is still stored (`201`, so the generator does not resend it) and Identify rejects it.
+- The envelope's `contract.binding.propertyId`, when present, must be the contract's own, or `POST /signals` answers `422`.
+- `priority: "low"` listings are queued at BullMQ priority `LOW` in Identify and Classify.
 
 ## 6. Gateway: MLS scrape and messages
 
@@ -128,6 +131,7 @@ Extend `HttpSignalGeneratorGateway` (and the admin routes that call it):
 New admin routes (permission `create`; contract must belong to the user; empty body):
 - `POST /admin/users/:id/signal-generators/:contractId/pause` → generator `POST /pause { contractId }`
 - `POST /admin/users/:id/signal-generators/:contractId/resume` → generator `POST /resume { contractId }`
+- `POST /admin/users/:id/signal-generators/:contractId/expiry { expiresAt }` → generator `POST /expiry { contractId, expiresAt }`. `null` clears it. Same answers as pause, with `400 "Contract cannot be changed"` when not active or paused, and `400` with the reason for a past or timezone-less value.
 
 | Situation | Admin answer |
 |---|---|

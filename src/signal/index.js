@@ -40,6 +40,8 @@ const engine = new Engine({
   // Spec default: one signal per board listing. "true" sends one per home instead (see crosslist.js).
   mergeCrossListings: config.mergeCrossListings,
   maxInventory: config.maxInventory,
+  inventoryPageSize: config.inventoryPageSize,
+  inventoryPageIntervalMs: config.inventoryPageIntervalMs,
 });
 const server = createHttpServer({ engine, assignSecret: config.assignSecret, log });
 server.listen(config.port, () => log('info', 'listening', {

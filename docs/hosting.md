@@ -23,11 +23,12 @@ You'll need access to Worthington's Railway project, the Apify token, and a few 
    SIGNAL_GENERATOR_ASSIGN_SECRET=<a long random string>
    REALTOR_CA_APIFY_TOKEN=<the Apify token>
    API_BASE_URL=https://api.worthington.ai
-   GEOCODER=nominatim
-   GEOCODER_USER_AGENT=worthington-mls-generator/0.1
+   GEOCODIO_API_KEY=<the Geocodio key>
    ```
 
    For the secret, `openssl rand -hex 32` or any password generator works. Keep a copy; Worthington needs the same value in step 6. Don't set `PORT`, because Railway sets it.
+
+   The Geocodio key comes from dash.geocod.io (sign up, then API Keys). The free tier is 2,500 lookups a day, far more than hires use, since each address is looked up once. With the key set, Geocodio is used without setting `GEOCODER`.
 
 4. Under Settings, then Networking, click Generate Domain. You'll get something like `mls-generator-production.up.railway.app`.
 

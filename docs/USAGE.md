@@ -7,7 +7,7 @@ How to run, configure and operate the generator (for a first-time walkthrough, s
 Worthington hires a watch on a home (an address) or an area (a circle up to 3 km). The generator reads realtor.ca for that watch once a week, compares it with what it saw last time, and posts one signal per change to Worthington's `POST /signals`: a new listing, a price change, a status change, a relisting, a removal. The first read sends a starting picture (the address's listings, or every listing in the area).
 
 ```
-Worthington ──/assign /revoke /pause /resume /scrape /messages──► generator
+Worthington ──/assign /revoke /pause /resume /expiry /scrape /messages──► generator
 Worthington ◄──────────────────── POST /signals (one per change per watch)
 ```
 
@@ -26,12 +26,15 @@ Set these as environment variables (on Railway: service variables; locally: a `.
 | `SIGNAL_GENERATOR_ASSIGN_SECRET` | yes | Shared secret, 32+ random characters. Worthington sends it as `Authorization: Bearer …` on every call. Worthington stores the same value as `SIGNAL_GENERATOR_MLS_ASSIGN_SECRET`. |
 | `API_BASE_URL` | yes | Worthington's API origin, no path, e.g. `https://api.worthington.ai`. Signals go to `{API_BASE_URL}/signals`. |
 | `REALTOR_CA_APIFY_TOKEN` | yes, for real listings | Apify API token (`APIFY_TOKEN` also works). Find it at https://console.apify.com/settings/integrations. |
-| `GEOCODER` | recommended | `nominatim` (free, about 1 lookup a second), `geocodio` (needs `GEOCODIO_API_KEY`) or `none`. Address watches need coordinates, from the geocoder or `lat`/`lng` on the hire. |
+| `GEOCODIO_API_KEY` | recommended | The production geocoder. Setting the key is enough; `GEOCODER` then defaults to `geocodio`. Address watches need coordinates, from the geocoder or `lat`/`lng` on the hire. |
+| `GEOCODER` | no | Overrides the choice: `geocodio`, `nominatim` (free, about 1 lookup a second, for local runs) or `none`. Default: `geocodio` when the key is set, else `none`. |
+| `MLS_INVENTORY_PAGE_SIZE` | no | Default 100. A neighbourhood's opening inventory goes out this many listings per run; `0` sends it all at once. |
+| `MLS_INVENTORY_PAGE_INTERVAL_MS` | no | Default 600000 (10 min). Gap between inventory pages. Keep it under `MLS_CACHE_TTL_MS` so pages reuse one read. |
 | `GEOCODER_USER_AGENT` | with nominatim | A name for the app, e.g. `worthington-mls-generator/0.1`. |
 | `PORT` | no | Defaults to 8791. Railway sets its own. |
 | `GENERATOR_WATCH_FILE`, `GENERATOR_SNAPSHOT_DIR` | no | Where state is kept. The Docker image uses `/data/watches.json` and `/data/mls-snapshots`. |
 | `REALTOR_CA_MAX_LISTINGS`, `REALTOR_CA_MAX_SPLITS` | no | How big one realtor.ca read can be (500) and how many times a full area is split into smaller tiles (2). |
-| `MLS_MAX_INVENTORY` | no | Cap on a neighbourhood's opening inventory. `0` (default) means no cap. |
+| `MLS_MAX_INVENTORY` | no | Hard cap on a neighbourhood's opening inventory: above it nothing is sent and the watch is flagged. `0` (default) means no cap. Paging (below) is usually enough. |
 | `MLS_MERGE_CROSS_LISTINGS` | no | `true` sends one signal per home instead of one per board listing. Off by default, as the contract asks. |
 | `MLS_CACHE_TTL_MS` | no | How long one realtor.ca read is reused by other watches on the same area (12 hours). `0` turns the cache off. |
 | `SIGNALS_TIMEOUT_MS` | no | How long one `POST /signals` may take before it is treated as a network failure and retried (30000). |
@@ -109,6 +112,7 @@ Worthington's code calls these; you only need them to test by hand. Every route 
 | `POST /revoke` | `{ contractId }` | `200 { contractId, status: "revoked" }`, also when already gone |
 | `POST /pause` | `{ contractId }` | `200` paused; `400` cannot be paused (expired, revoked, never accepted); `404` not watched |
 | `POST /resume` | `{ contractId }` | `200` active; `400` cannot be resumed; `404` not watched |
+| `POST /expiry` | `{ contractId, expiresAt }` | Changes `expiresAt` after hire; `null` clears it. `200 { contractId, status, expiresAt }`; `400` past, no timezone, or not active/paused; `404` not watched. Not in the v1 contract. |
 | `POST /scrape` | `{ contractId }` | `202 { accepted: true }` starts a read now; `409` one is already running; `400` not active; `404` not watched |
 | `POST /messages` | `{ contractId, listingId }` | Resends one listing: `201` sent, `200` duplicate, `500` failed with a reason |
 | `GET /metrics` | | Watch counts by kind and status, reads in progress, submit results, rate limits |
@@ -165,7 +169,7 @@ Leases are ignored.
 ## Tests
 
 ```bash
-npm test             # 45 unit tests covering the contract
+npm test             # 49 unit tests covering the contract
 npm run e2e          # the full lifecycle over HTTP against a stand-in /signals (22 checks)
 npm run acceptance   # against scripts/worthington-sim.js, a local copy of Worthington's side (34 checks)
 ```
