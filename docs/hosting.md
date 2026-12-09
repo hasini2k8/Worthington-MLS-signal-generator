@@ -1,43 +1,82 @@
 # Hosting
 
-The generator is one Docker container built from the `Dockerfile`. Worthington hosts it on Railway, next to its API.
+The generator is a single Docker container. We run it on Railway next to Worthington's API, but anything that can keep one container running with a disk attached will do.
 
-## What the host must provide
+A few things matter more than the platform:
 
-| Need | Why |
-|---|---|
-| Always on, never put to sleep | The weekly cadence and the retries run inside the process. A host that sleeps idle services stops every watch. |
-| Exactly one instance | The scheduler must not run twice, and the watch file has one writer. |
-| A persistent disk at `/data` (1 GB is plenty) | `watches.json` holds the contracts and their credentials, and the snapshots decide what counts as a change. Losing them means re-sending baselines and inventories. |
-| A public HTTPS address | Worthington calls the generator, and the generator must reach `{API_BASE_URL}/signals`. |
+- It has to stay up. The weekly reads and the retries are timers inside the process, so a host that sleeps idle apps will quietly stop every watch.
+- Run exactly one copy. Two copies would both run the schedule and both write the watch file.
+- Give it a persistent disk at `/data`. That's where the watches (including each contract's credential) and the listing snapshots live. If the disk is lost, every watch has to be hired again and the first reads re-send their inventories. 1 GB is far more than it needs.
+- It needs an HTTPS address that Worthington can reach, and it needs to be able to reach Worthington's API.
 
 ## Railway
 
-[`railway.toml`](../railway.toml) builds the `Dockerfile`, keeps one replica and checks `/health`. Railway sets `PORT`, and the generator listens on it.
+You'll need access to Worthington's Railway project, the Apify token, and a few minutes.
 
-1. Create a service from this repository.
-2. In the service settings, add a volume mounted at `/data`.
-3. Set the service variables:
-   - `SIGNAL_GENERATOR_ASSIGN_SECRET`: a long random value (32+ characters).
-   - `REALTOR_CA_APIFY_TOKEN`: the Apify token.
-   - `API_BASE_URL`: Worthington's API origin, for example `https://api.worthington.ai`.
-   - `GEOCODER` and `GEOCODER_USER_AGENT` (or `GEOCODIO_API_KEY`), once a geocoder is chosen.
-4. Generate a public domain for the service.
-5. In Worthington's API, set `SIGNAL_GENERATOR_MLS_BASE_URL` to that domain and `SIGNAL_GENERATOR_MLS_ASSIGN_SECRET` to the same secret.
+1. In the project, click New, then GitHub Repo, and pick `Worthington-MLS-signal-generator`. Railway finds `railway.toml` and builds the Dockerfile. It also sets the health check to `/health` and keeps it at one replica.
 
-To deploy a change, run `railway up --service <service>` from the repo, or connect the service to GitHub so pushes to `main` deploy. Watches and snapshots stay on the volume across deploys.
+2. Before the first deploy finishes, open the service's Settings and add a volume. Set the mount path to `/data`. Without it the service still starts, but everything is wiped on each deploy.
 
-Railway's notice: config files like `railway.toml` keep working until 1 January 2027; after that, run `railway config migrate` to move to Railway's newer config format.
+3. Under Variables, add:
 
-## Elsewhere
+   ```
+   SIGNAL_GENERATOR_ASSIGN_SECRET=<a long random string>
+   REALTOR_CA_APIFY_TOKEN=<the Apify token>
+   API_BASE_URL=https://api.worthington.ai
+   GEOCODER=nominatim
+   GEOCODER_USER_AGENT=worthington-mls-generator/0.1
+   ```
 
-Any host that meets the four needs works the same way:
+   For the secret, `openssl rand -hex 32` or any password generator works. Keep a copy; Worthington needs the same value in step 6. Don't set `PORT`, because Railway sets it.
 
-```sh
+4. Under Settings, then Networking, click Generate Domain. You'll get something like `mls-generator-production.up.railway.app`.
+
+5. Check it's alive:
+
+   ```
+   curl https://<your-domain>/health
+   ```
+
+   You should get `{"ok":true}`. The deploy logs should show a `listening` line with `defaultAdapter: "realtor_ca"`.
+
+6. In Worthington's API service, add two variables and redeploy the API:
+
+   ```
+   SIGNAL_GENERATOR_MLS_BASE_URL=https://<your-domain>
+   SIGNAL_GENERATOR_MLS_ASSIGN_SECRET=<same secret as step 3>
+   ```
+
+   This only does something once the Worthington patch in `worthington-patch/` is deployed. Until then the API has nothing that calls the generator.
+
+7. Hire a test watch through Worthington's admin API (examples are in [USAGE.md](./USAGE.md#hiring-a-watch-from-worthington)), then trigger a scrape. The first signals should show up in `GET /admin/signals` within a minute or two.
+
+That's it. Pushes to `main` redeploy automatically if the service is connected to GitHub. Otherwise run `railway up --service <service>` from the repo.
+
+### Things to know
+
+The volume survives deploys and restarts, but not deleting the service. Railway can back up volumes from the volume's settings page. Turning that on is worth it once real customers have watches.
+
+Deploys briefly stop the container. The generator handles SIGTERM by finishing the listing it's on, saving, and exiting; anything it didn't send gets retried a few minutes after it comes back. Nothing is lost, but don't be surprised by a short gap in the logs.
+
+Railway is retiring `railway.toml` in favour of a newer config format on 1 January 2027. When it does, run `railway config migrate` in the repo and commit the result.
+
+## Running it somewhere else
+
+Any machine with Docker:
+
+```
 docker build -t mls-generator .
 docker run -d --restart unless-stopped --env-file .env -p 8791:8791 -v mls-data:/data mls-generator
 ```
 
-or `docker compose up -d`, which does the same with [`docker-compose.yml`](../docker-compose.yml). Run `npm run doctor` on the host before Worthington hires anything.
+or just `docker compose up -d`, which does the same thing. Put it behind whatever gives you HTTPS (a reverse proxy, a load balancer, Cloudflare). Before pointing Worthington at it, run `npm run doctor` on the box. It checks the settings, the disk, the Apify token and that Worthington's API answers.
 
-For a quick demo from a laptop, `cloudflared tunnel --url http://localhost:8791` gives a temporary public `https://…trycloudflare.com` address (no account needed). It changes on every restart and stops when the laptop does, so it is not for production.
+For a quick demo from a laptop, `cloudflared tunnel --url http://localhost:8791` gives you a temporary `https://…trycloudflare.com` address without an account. It changes every time and dies with the laptop, so don't use it for anything real.
+
+## When something's wrong
+
+If `/health` doesn't answer, look at the deploy logs. The generator refuses to start when a required setting is missing and prints which one.
+
+If health is fine but no signals arrive, check `GET /metrics` (it needs the assign secret as a Bearer token). `submits` shows what Worthington answered. A pile of `401` means the secret or credentials don't match. `scrapes.failed` going up usually means the Apify token is wrong or out of credit.
+
+If watches disappear after a deploy, the volume isn't mounted at `/data`.
