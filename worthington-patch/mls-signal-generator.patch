@@ -486,6 +486,59 @@ index 537ae19b..161a6571 100644
      expect(gateway.assign).toHaveBeenCalledOnce();
      expect(vi.mocked(gateway.assign).mock.calls[0]![0].credential.length).toBeGreaterThan(10);
    });
+diff --git a/application/src/signals/ingest-signal.test.ts b/application/src/signals/ingest-signal.test.ts
+index f4c1702e..a38b80df 100644
+--- a/application/src/signals/ingest-signal.test.ts
++++ b/application/src/signals/ingest-signal.test.ts
+@@ -1,4 +1,4 @@
+-import { QUEUE_NAMES, SIGNAL_CONTEXT_MAX, SIGNAL_OUTGOING_ANCHOR_MESSAGE, SIGNAL_TEXT_MAX, SIGNAL_UNRESOLVED_MESSAGE, type SignalAnchors, type SignalRecord, type UserDocument } from '@project/domain';
++import { QUEUE_NAMES, QUEUE_PRIORITY, SIGNAL_CONTEXT_MAX, SIGNAL_OUTGOING_ANCHOR_MESSAGE, SIGNAL_TEXT_MAX, SIGNAL_UNRESOLVED_MESSAGE, type SignalAnchors, type SignalRecord, type UserDocument } from '@project/domain';
+ import { __setSignalRedactionEngineForTests } from '@worthington/pii-scrub';
+ import { afterEach, describe, expect, it } from 'vitest';
+ import type { QueueGateway } from '../ports/gateways/QueueGateway';
+@@ -461,6 +461,42 @@ describe('ingestSignal', () => {
+     expect(JSON.stringify(queue.jobs[0]?.data)).not.toContain('hello');
+   });
+ 
++  it('queues a low-priority listing at BullMQ LOW and a normal one with no priority', async () => {
++    const listingBody = (priority: 'low' | 'normal') => JSON.stringify({
++      schema: 'worthington.mls_signal.v1',
++      tier: 'third_party',
++      priority,
++      eventType: priority === 'low' ? 'listing_inventory' : 'price_change',
++      contract: { contractId: 'c-mls-1' },
++      listing: { listingKey: 'TEST:X1' },
++      diff: [],
++    });
++    const sent: Array<{ data: unknown; priority?: number }> = [];
++    const queue: QueueGateway = {
++      async enqueue(_queueName, data, options) {
++        sent.push({ data, priority: options?.priority });
++        return options?.jobId ?? 'id';
++      },
++      async enqueueBulk() {
++        return [];
++      },
++    };
++    const store = memoryRepository();
++    for (const priority of ['low', 'normal'] as const) {
++      await ingestSignal({ signalRepository: store.repo, queueGateway: queue, processors: processorsFor() }, contentInput({
++        signalType: 'listing',
++        sourceType: 'mls',
++        sourceId: `mls:TEST:X1:${priority}`,
++        body: listingBody(priority),
++        sender: 'Cedar & Co Realty',
++      }));
++    }
++    expect(sent).toHaveLength(2);
++    expect(sent[0]).toMatchObject({ priority: QUEUE_PRIORITY.LOW, data: { signalType: 'listing', priority: 'low' } });
++    expect(sent[1]?.priority).toBeUndefined();
++    expect(sent[1]?.data).not.toHaveProperty('priority');
++  });
++
+   it('stores caller context apart from the message and leaves it off the job', async () => {
+     const store = memoryRepository();
+     const queue = memoryQueue();
 diff --git a/application/src/signals/ingest-signal.ts b/application/src/signals/ingest-signal.ts
 index d20b201a..9d63be5c 100644
 --- a/application/src/signals/ingest-signal.ts
@@ -1419,6 +1472,57 @@ index 00000000..e7324e7f
 +function isPastExpiry(contract: SignalContract, now: Date): boolean {
 +  return contract.expiresAt !== null && contract.expiresAt.getTime() <= now.getTime();
 +}
+diff --git a/application/src/signals/process-signal-identify.test.ts b/application/src/signals/process-signal-identify.test.ts
+index 52643fa4..6c942f92 100644
+--- a/application/src/signals/process-signal-identify.test.ts
++++ b/application/src/signals/process-signal-identify.test.ts
+@@ -1,5 +1,5 @@
+ import type { GateDecision, InteractionStakeholder, SignalRecord, SignalResolution, SignalStakeholder } from '@project/domain';
+-import { QUEUE_NAMES, SIGNAL_PRIMARY_UNRESOLVED_MESSAGE } from '@project/domain';
++import { QUEUE_NAMES, QUEUE_PRIORITY, SIGNAL_PRIMARY_UNRESOLVED_MESSAGE } from '@project/domain';
+ import { describe, expect, it, vi } from 'vitest';
+ import type { SignalRepository } from '../ports/repositories/SignalRepository';
+ import { buildBullMqJobId } from '../queue/bullmq-job-id';
+@@ -713,6 +713,39 @@ describe('processSignalIdentify', () => {
+     expect(state.interactions).toEqual([]);
+   });
+ 
++  it('passes a low-priority identify job on to classify at BullMQ LOW', async () => {
++    const priorities: Array<number | undefined> = [];
++    for (const priority of ['low', undefined] as const) {
++      const { repository } = repoFor(signal());
++      await processSignalIdentify({
++        ...idleClassify(),
++        queueGateway: {
++          async enqueue(_queue, _data, options) {
++            priorities.push(options?.priority);
++            return 'queued';
++          },
++          async enqueueBulk() {
++            return [];
++          },
++        },
++        signalRepository: repository,
++        processors: processors(proceedingRaw({
++          proceed: true,
++          facts: [],
++          content: { body: 'hello from the buyer', sender: '555-010-0100', subject: null, receivedAt: null },
++          resolved: { contactId: 'contact-1', propertyId: null },
++        })),
++        identifySignal: async () => ({
++          pass: true,
++          resolution: { contactId: 'contact-1', propertyId: null, facts: [] },
++          stakeholders: [],
++        }),
++        primaryStakeholderJudge: judgeNotAsked,
++      }, priority ? { ...job, priority } : job);
++    }
++    expect(priorities).toEqual([QUEUE_PRIORITY.LOW, undefined]);
++  });
++
+   it('enqueues classify when identification accepts', async () => {
+     const { repository } = repoFor(signal());
+     const enqueued: Array<{ data: unknown; jobId?: string }> = [];
 diff --git a/application/src/signals/raw-signal-processor.ts b/application/src/signals/raw-signal-processor.ts
 index 551d9814..8ea3bfa4 100644
 --- a/application/src/signals/raw-signal-processor.ts

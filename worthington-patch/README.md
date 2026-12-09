@@ -39,7 +39,7 @@ written the same way). The migration is idempotent and has its `_journal.json` e
 
 ## Tested
 
-- Worthington's own suites: the signal, gateway and admin tests pass (420 of 420), with new tests for
+- Worthington's own suites: the signal, gateway and admin tests pass (422 of 422), with new tests for
   every change above.
 - `tsc -b`: 389 errors, the same as Worthington's code before the patch.
 - Full suite: every failure also fails on Worthington's code before the patch.
